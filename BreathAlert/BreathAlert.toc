@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: BreathAlert
-## Notes: Flashes a large red warning and plays a klaxon when underwater breath drops below 10 seconds.
+## Notes: Flashes red with a klaxon when breath drops below 10s, and orange with a voice warning when water breathing buffs have 10s left.
 ## Author: Steve
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: BreathAlertDB
 
 Core.lua

@@ -2,6 +2,35 @@ local _, ns = ...
 
 local category = nil
 
+local function formatSeconds(value)
+  return string.format("%ds", value)
+end
+
+local function formatPercent(value)
+  return string.format("%d%%", math.floor(value * 100 + 0.5))
+end
+
+local function addSlider(cat, variable, key, db, label, defaultVal, minVal, maxVal, step, formatter, tooltip, onChange)
+  if not (Settings.CreateSlider and Settings.CreateSliderOptions) then
+    return
+  end
+  local setting = Settings.RegisterAddOnSetting(
+    cat,
+    variable,
+    key,
+    db,
+    Settings.VarType.Number,
+    label,
+    defaultVal
+  )
+  setting:SetValueChangedCallback(onChange)
+  local opts = Settings.CreateSliderOptions(minVal, maxVal, step)
+  if opts.SetLabelFormatter and MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+    opts:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, formatter)
+  end
+  Settings.CreateSlider(cat, setting, opts, tooltip)
+end
+
 function ns.RegisterOptions()
   if category then
     return
@@ -17,6 +46,18 @@ function ns.RegisterOptions()
 
   category = Settings.RegisterVerticalLayoutCategory("BreathAlert")
 
+  local function onStateChange()
+    if ns.EvaluateAlerts then
+      ns.EvaluateAlerts()
+    end
+  end
+
+  local function onVisualOrSoundChange()
+    if ns.ApplyAlertSettings then
+      ns.ApplyAlertSettings()
+    end
+  end
+
   local enabledSetting = Settings.RegisterAddOnSetting(
     category,
     "BREATHALERT_ENABLED",
@@ -26,45 +67,27 @@ function ns.RegisterOptions()
     "Enable BreathAlert",
     ns.DEFAULT_DB.enabled
   )
-  enabledSetting:SetValueChangedCallback(function()
-    if ns.EvaluateBreathState then
-      ns.EvaluateBreathState()
-    end
-  end)
+  enabledSetting:SetValueChangedCallback(onStateChange)
   Settings.CreateCheckbox(
     category,
     enabledSetting,
-    "Flash a large red warning when underwater breath drops below the threshold."
+    "Flash a large warning when underwater breath or a water breathing buff is about to run out."
   )
 
-  if Settings.CreateSlider and Settings.CreateSliderOptions then
-    local thresholdSetting = Settings.RegisterAddOnSetting(
-      category,
-      "BREATHALERT_THRESHOLD",
-      "threshold",
-      db,
-      Settings.VarType.Number,
-      "Warning threshold (seconds)",
-      ns.DEFAULT_DB.threshold
-    )
-    thresholdSetting:SetValueChangedCallback(function()
-      if ns.EvaluateBreathState then
-        ns.EvaluateBreathState()
-      end
-    end)
-    local thresholdOpts = Settings.CreateSliderOptions(3, 30, 1)
-    if thresholdOpts.SetLabelFormatter and MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
-      thresholdOpts:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, function(value)
-        return string.format("%ds", value)
-      end)
-    end
-    Settings.CreateSlider(
-      category,
-      thresholdSetting,
-      thresholdOpts,
-      "Seconds of breath remaining when the flashing warning and klaxon start."
-    )
-  end
+  addSlider(
+    category,
+    "BREATHALERT_THRESHOLD",
+    "threshold",
+    db,
+    "Low breath threshold (seconds)",
+    ns.DEFAULT_DB.threshold,
+    3,
+    30,
+    1,
+    formatSeconds,
+    "Seconds of breath remaining when the red flashing warning and klaxon start.",
+    onStateChange
+  )
 
   local soundSetting = Settings.RegisterAddOnSetting(
     category,
@@ -72,18 +95,61 @@ function ns.RegisterOptions()
     "soundEnabled",
     db,
     Settings.VarType.Boolean,
-    "Play klaxon sound",
+    "Play klaxon for low breath",
     ns.DEFAULT_DB.soundEnabled
   )
-  soundSetting:SetValueChangedCallback(function()
-    if ns.ApplyAlertSettings then
-      ns.ApplyAlertSettings()
-    end
-  end)
+  soundSetting:SetValueChangedCallback(onVisualOrSoundChange)
   Settings.CreateCheckbox(
     category,
     soundSetting,
-    "Play a repeating submarine klaxon while breath is critically low."
+    "Play a repeating submarine klaxon while underwater breath is critically low."
+  )
+
+  local buffEnabledSetting = Settings.RegisterAddOnSetting(
+    category,
+    "BREATHALERT_BUFF_ENABLED",
+    "buffEnabled",
+    db,
+    Settings.VarType.Boolean,
+    "Warn on expiring water breathing buff",
+    ns.DEFAULT_DB.buffEnabled
+  )
+  buffEnabledSetting:SetValueChangedCallback(onStateChange)
+  Settings.CreateCheckbox(
+    category,
+    buffEnabledSetting,
+    "Flash an orange warning when Water Breathing, Unending Breath, or a water breathing elixir is about to expire."
+  )
+
+  addSlider(
+    category,
+    "BREATHALERT_BUFF_THRESHOLD",
+    "buffThreshold",
+    db,
+    "Buff warning threshold (seconds)",
+    ns.DEFAULT_DB.buffThreshold,
+    3,
+    60,
+    1,
+    formatSeconds,
+    "Seconds remaining on a water breathing buff when the orange warning starts.",
+    onStateChange
+  )
+
+  local buffSoundSetting = Settings.RegisterAddOnSetting(
+    category,
+    "BREATHALERT_BUFF_SOUND_ENABLED",
+    "buffSoundEnabled",
+    db,
+    Settings.VarType.Boolean,
+    "Play voice alert for expiring buff",
+    ns.DEFAULT_DB.buffSoundEnabled
+  )
+  buffSoundSetting:SetValueChangedCallback(onVisualOrSoundChange)
+  Settings.CreateCheckbox(
+    category,
+    buffSoundSetting,
+    "Play the voice alert when a water breathing buff is about to run out."
   )
 
   if Settings.CreateDropdown and Settings.CreateControlTextContainer then
@@ -107,50 +173,36 @@ function ns.RegisterOptions()
       category,
       channelSetting,
       getChannelOptions,
-      "Audio channel used for the klaxon alarm."
+      "Audio channel used for alert sounds."
     )
   end
 
-  if Settings.CreateSlider and Settings.CreateSliderOptions then
-    local scaleSetting = Settings.RegisterAddOnSetting(
-      category,
-      "BREATHALERT_SCALE",
-      "scale",
-      db,
-      Settings.VarType.Number,
-      "Warning text scale",
-      ns.DEFAULT_DB.scale
-    )
-    scaleSetting:SetValueChangedCallback(function()
-      if ns.ApplyAlertSettings then
-        ns.ApplyAlertSettings()
-      end
-    end)
-    local scaleOpts = Settings.CreateSliderOptions(0.5, 2.0, 0.1)
-    if scaleOpts.SetLabelFormatter and MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
-      scaleOpts:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, function(value)
-        return string.format("%d%%", math.floor(value * 100 + 0.5))
-      end)
-    end
-    Settings.CreateSlider(
-      category,
-      scaleSetting,
-      scaleOpts,
-      "Size multiplier for the flashing red warning text."
-    )
-  end
+  addSlider(
+    category,
+    "BREATHALERT_SCALE",
+    "scale",
+    db,
+    "Warning text scale",
+    ns.DEFAULT_DB.scale,
+    0.5,
+    2.0,
+    0.1,
+    formatPercent,
+    "Size multiplier for the flashing warning text.",
+    onVisualOrSoundChange
+  )
 
   Settings.RegisterAddOnCategory(category)
 end
 
 function ns.OpenOptions()
   if InCombatLockdown and InCombatLockdown() then
-    print("|cffff3333BreathAlert:|r Cannot open options during combat. Use /ba test to preview.")
+    print("|cffff3333BreathAlert:|r Cannot open options during combat. Use /ba test or /ba testbuff to preview.")
     return
   end
   if category and Settings and Settings.OpenToCategory then
     Settings.OpenToCategory(category:GetID())
   else
-    print("|cffff3333BreathAlert:|r Use /ba test to preview the warning and klaxon.")
+    print("|cffff3333BreathAlert:|r Use /ba test or /ba testbuff to preview alerts.")
   end
 end

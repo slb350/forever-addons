@@ -51,6 +51,11 @@ function _G.CreateFrame(frameType, name, parent)
   function frame:RegisterEvent(event)
     self.events[event] = true
   end
+  function frame:RegisterUnitEvent(event, unit)
+    self.events[event] = true
+    self.unitEvents = self.unitEvents or {}
+    self.unitEvents[event] = unit
+  end
   function frame:UnregisterEvent(event)
     self.events[event] = nil
   end
@@ -74,6 +79,7 @@ function _G.CreateFrame(frameType, name, parent)
   end
   function frame:Show()
     self.shown = true
+    self.shownAt = mock.now
   end
   function frame:Hide()
     self.shown = false
@@ -122,6 +128,15 @@ end
 function _G.GetMirrorTimerProgress(timer)
   return mock.mirrorProgress[timer]
 end
+
+_G.C_UnitAuras = {
+  GetAuraDataByIndex = function(unit, index, filter)
+    if unit ~= "player" or filter ~= "HELPFUL" then
+      return nil
+    end
+    return mock.playerBuffs[index]
+  end,
+}
 
 function _G.UnitIsDeadOrGhost()
   return mock.isDead
@@ -264,7 +279,13 @@ function mock.advance(seconds)
   end
   for _, frame in ipairs(mock.frames) do
     if frame.shown and frame.scripts.OnUpdate then
-      frame.scripts.OnUpdate(frame, seconds)
+      local dt = seconds
+      if frame.shownAt and (mock.now - frame.shownAt) < dt then
+        dt = mock.now - frame.shownAt
+      end
+      if dt > 0 then
+        frame.scripts.OnUpdate(frame, dt)
+      end
     end
   end
 end
@@ -276,6 +297,7 @@ function mock.reset()
   mock.timers = {}
   mock.mirrorTimers = {}
   mock.mirrorProgress = {}
+  mock.playerBuffs = {}
   mock.isDead = false
   mock.inCombat = false
   mock.secretSentinel = {}

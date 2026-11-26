@@ -4,6 +4,9 @@ local DEFAULT_DB = {
   enabled = true,
   threshold = 10,
   soundEnabled = true,
+  buffEnabled = true,
+  buffThreshold = 10,
+  buffSoundEnabled = true,
   soundChannel = "Master",
   scale = 1.0,
 }
@@ -13,6 +16,25 @@ local VALID_CHANNELS = {
   SFX = true,
   Dialog = true,
 }
+
+-- Known Vanilla/Classic/Forever water breathing buff spell IDs.
+local WATER_BREATHING_SPELL_IDS = {
+  [131] = true,   -- Water Breathing (Shaman)
+  [5697] = true,  -- Unending Breath (Warlock)
+  [7178] = true,  -- Water Breathing (Elixir of Water Breathing)
+  [22808] = true, -- Water Breathing (Elixir of Greater Water Breathing variant)
+  [22809] = true, -- Greater Water Breathing (Elixir of Greater Water Breathing)
+}
+
+-- Case-insensitive English buff name fallback for any custom/quest water breathing buff.
+local WATER_BREATHING_NAMES = {
+  ["water breathing"] = true,
+  ["greater water breathing"] = true,
+  ["unending breath"] = true,
+  ["underwater breathing"] = true,
+}
+
+local AURA_SCAN_LIMIT = 40
 
 local function isSecret(value)
   return issecretvalue ~= nil and issecretvalue(value)
@@ -47,6 +69,13 @@ local function initDB()
   if type(db.soundEnabled) ~= "boolean" then
     db.soundEnabled = DEFAULT_DB.soundEnabled
   end
+  if type(db.buffEnabled) ~= "boolean" then
+    db.buffEnabled = DEFAULT_DB.buffEnabled
+  end
+  db.buffThreshold = math.floor(clampNumber(db.buffThreshold, 3, 60, DEFAULT_DB.buffThreshold) + 0.5)
+  if type(db.buffSoundEnabled) ~= "boolean" then
+    db.buffSoundEnabled = DEFAULT_DB.buffSoundEnabled
+  end
   if type(db.soundChannel) ~= "string" or not VALID_CHANNELS[db.soundChannel] then
     db.soundChannel = DEFAULT_DB.soundChannel
   end
@@ -61,12 +90,23 @@ ns.initDB = initDB
 -- Breath state: nil when no active BREATH mirror timer exists.
 -- { value = ms, maxValue = ms, scale = ratePerSec, paused = bool, updatedAt = GetTime() }
 local breathState = nil
-local pendingTimer = nil
+local pendingBreathTimer = nil
 
-local function cancelPendingTimer()
-  if pendingTimer then
-    pendingTimer:Cancel()
-    pendingTimer = nil
+-- Water breathing buff expiration timestamp (GetTime() units), or nil when none / permanent.
+local buffExpirationTime = nil
+local pendingBuffTimer = nil
+
+local function cancelPendingBreathTimer()
+  if pendingBreathTimer then
+    pendingBreathTimer:Cancel()
+    pendingBreathTimer = nil
+  end
+end
+
+local function cancelPendingBuffTimer()
+  if pendingBuffTimer then
+    pendingBuffTimer:Cancel()
+    pendingBuffTimer = nil
   end
 end
 
@@ -108,44 +148,131 @@ function ns.GetRemainingBreathSeconds()
   return ms / 1000 / (-breathState.scale)
 end
 
-local function stopLiveAlert()
-  cancelPendingTimer()
+-- Returns remaining seconds on the longest active timed water breathing buff, or nil.
+function ns.GetRemainingBuffSeconds()
+  if not buffExpirationTime then
+    return nil
+  end
+  if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then
+    return nil
+  end
+  local remaining = buffExpirationTime - GetTime()
+  if remaining <= 0 then
+    return nil
+  end
+  return remaining
+end
+
+local function isWaterBreathingAura(aura)
+  if not aura or isSecret(aura) then
+    return false
+  end
+  local spellId = aura.spellId
+  if spellId ~= nil and not isSecret(spellId) and WATER_BREATHING_SPELL_IDS[spellId] then
+    return true
+  end
+  local name = aura.name
+  if type(name) == "string" and not isSecret(name) and WATER_BREATHING_NAMES[strlower(name)] then
+    return true
+  end
+  return false
+end
+
+local function scanWaterBreathingBuffs()
+  buffExpirationTime = nil
+  if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then
+    return
+  end
+  if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+    return
+  end
+
+  local now = GetTime()
+  local bestExpiration = nil
+  for i = 1, AURA_SCAN_LIMIT do
+    local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+    if not ok or not aura then
+      break
+    end
+    if isWaterBreathingAura(aura) then
+      local duration = aura.duration
+      local expiration = aura.expirationTime
+      if not isSecret(duration) and not isSecret(expiration) and type(duration) == "number" and type(expiration) == "number" then
+        -- Permanent/untimed water breathing aura covers the player indefinitely.
+        if duration == 0 or expiration == 0 then
+          buffExpirationTime = nil
+          return
+        end
+        if expiration > now and (not bestExpiration or expiration > bestExpiration) then
+          bestExpiration = expiration
+        end
+      end
+    end
+  end
+  buffExpirationTime = bestExpiration
+end
+
+function ns.EvaluateAlerts()
+  cancelPendingBreathTimer()
+  cancelPendingBuffTimer()
+
+  local db = ns.db
+  if not db or not db.enabled then
+    if ns.StopAlert then
+      ns.StopAlert(false)
+    end
+    return
+  end
+
+  -- Priority 1: Critical low breath (red + klaxon).
+  local breathRemaining = ns.GetRemainingBreathSeconds()
+  local breathThreshold = db.threshold or DEFAULT_DB.threshold
+  if breathRemaining then
+    if breathRemaining <= breathThreshold then
+      if ns.StartAlert then
+        ns.StartAlert("breath", breathRemaining)
+      end
+      return
+    end
+    local waitSeconds = breathRemaining - breathThreshold
+    if waitSeconds < 0.05 then
+      waitSeconds = 0.05
+    end
+    pendingBreathTimer = C_Timer.NewTimer(waitSeconds, function()
+      pendingBreathTimer = nil
+      ns.EvaluateAlerts()
+    end)
+  end
+
+  -- Priority 2: Expiring water breathing buff (orange + voice).
+  if db.buffEnabled then
+    local buffRemaining = ns.GetRemainingBuffSeconds()
+    local buffThreshold = db.buffThreshold or DEFAULT_DB.buffThreshold
+    if buffRemaining then
+      if buffRemaining <= buffThreshold then
+        if ns.StartAlert then
+          ns.StartAlert("buff", buffRemaining)
+        end
+        return
+      end
+      local waitSeconds = buffRemaining - buffThreshold
+      if waitSeconds < 0.05 then
+        waitSeconds = 0.05
+      end
+      pendingBuffTimer = C_Timer.NewTimer(waitSeconds, function()
+        pendingBuffTimer = nil
+        ns.EvaluateAlerts()
+      end)
+    end
+  end
+
   if ns.StopAlert then
     ns.StopAlert(false)
   end
 end
 
-function ns.EvaluateBreathState()
-  cancelPendingTimer()
-  local db = ns.db
-  if not db or not db.enabled then
-    stopLiveAlert()
-    return
-  end
-  local remaining = ns.GetRemainingBreathSeconds()
-  if not remaining then
-    stopLiveAlert()
-    return
-  end
-  local threshold = db.threshold or DEFAULT_DB.threshold
-  if remaining <= threshold then
-    if ns.StartAlert then
-      ns.StartAlert(remaining)
-    end
-  else
-    if ns.StopAlert then
-      ns.StopAlert(false)
-    end
-    local waitSeconds = remaining - threshold
-    if waitSeconds < 0.05 then
-      waitSeconds = 0.05
-    end
-    pendingTimer = C_Timer.NewTimer(waitSeconds, function()
-      pendingTimer = nil
-      ns.EvaluateBreathState()
-    end)
-  end
-end
+-- Backwards-compatible alias for options/tests.
+ns.EvaluateBreathState = ns.EvaluateAlerts
 
 local function onMirrorTimerStart(timer, value, maxValue, scale, paused)
   if isSecret(timer) or isSecret(value) or isSecret(maxValue) or isSecret(scale) or isSecret(paused) then
@@ -164,7 +291,7 @@ local function onMirrorTimerStart(timer, value, maxValue, scale, paused)
     paused = isPausedValue(paused),
     updatedAt = GetTime(),
   }
-  ns.EvaluateBreathState()
+  ns.EvaluateAlerts()
 end
 
 local function onMirrorTimerPause(arg1, arg2)
@@ -186,7 +313,7 @@ local function onMirrorTimerPause(arg1, arg2)
   end
   readCurrentMs(breathState)
   breathState.paused = paused
-  ns.EvaluateBreathState()
+  ns.EvaluateAlerts()
 end
 
 local function onMirrorTimerStop(timer)
@@ -197,29 +324,37 @@ local function onMirrorTimerStop(timer)
     return
   end
   breathState = nil
-  stopLiveAlert()
+  ns.EvaluateAlerts()
 end
 
 local function resyncMirrorTimers()
   breathState = nil
-  stopLiveAlert()
-  if not GetMirrorTimerInfo then
-    return
-  end
-  for i = 1, 3 do
-    local timer, value, maxValue, scale, paused = GetMirrorTimerInfo(i)
-    if not isSecret(timer) and timer == "BREATH" then
-      local current = value
-      if GetMirrorTimerProgress then
-        local progress = GetMirrorTimerProgress("BREATH")
-        if not isSecret(progress) and type(progress) == "number" then
-          current = progress
+  if GetMirrorTimerInfo then
+    for i = 1, 3 do
+      local timer, value, maxValue, scale, paused = GetMirrorTimerInfo(i)
+      if not isSecret(timer) and timer == "BREATH" then
+        local current = value
+        if GetMirrorTimerProgress then
+          local progress = GetMirrorTimerProgress("BREATH")
+          if not isSecret(progress) and type(progress) == "number" then
+            current = progress
+          end
         end
+        if type(current) == "number" and type(scale) == "number" then
+          breathState = {
+            value = current,
+            maxValue = type(maxValue) == "number" and maxValue or current,
+            scale = scale,
+            paused = isPausedValue(paused),
+            updatedAt = GetTime(),
+          }
+        end
+        break
       end
-      onMirrorTimerStart(timer, current, maxValue, scale, paused)
-      return
     end
   end
+  scanWaterBreathingBuffs()
+  ns.EvaluateAlerts()
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -229,6 +364,11 @@ eventFrame:RegisterEvent("PLAYER_DEAD")
 eventFrame:RegisterEvent("MIRROR_TIMER_START")
 eventFrame:RegisterEvent("MIRROR_TIMER_PAUSE")
 eventFrame:RegisterEvent("MIRROR_TIMER_STOP")
+if eventFrame.RegisterUnitEvent then
+  eventFrame:RegisterUnitEvent("UNIT_AURA", "player")
+else
+  eventFrame:RegisterEvent("UNIT_AURA")
+end
 
 eventFrame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
   if event == "ADDON_LOADED" then
@@ -245,13 +385,19 @@ eventFrame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     resyncMirrorTimers()
   elseif event == "PLAYER_DEAD" then
     breathState = nil
-    stopLiveAlert()
+    buffExpirationTime = nil
+    ns.EvaluateAlerts()
   elseif event == "MIRROR_TIMER_START" then
     onMirrorTimerStart(a1, a2, a3, a4, a5)
   elseif event == "MIRROR_TIMER_PAUSE" then
     onMirrorTimerPause(a1, a2)
   elseif event == "MIRROR_TIMER_STOP" then
     onMirrorTimerStop(a1)
+  elseif event == "UNIT_AURA" then
+    if a1 == "player" then
+      scanWaterBreathingBuffs()
+      ns.EvaluateAlerts()
+    end
   end
 end)
 
@@ -262,7 +408,11 @@ SlashCmdList.BREATHALERT = function(msg)
   local cmd = strlower(strtrim(msg or ""))
   if cmd == "test" then
     if ns.StartTestAlert then
-      ns.StartTestAlert(5)
+      ns.StartTestAlert("breath", 5)
+    end
+  elseif cmd == "testbuff" or cmd == "buff" then
+    if ns.StartTestAlert then
+      ns.StartTestAlert("buff", 5)
     end
   elseif cmd == "stop" then
     if ns.StopAlert then

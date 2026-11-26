@@ -7,6 +7,7 @@ globals = {
   "GetTime",
   "GetMirrorTimerInfo",
   "GetMirrorTimerProgress",
+  "C_UnitAuras",
   "UnitIsDeadOrGhost",
   "InCombatLockdown",
   "issecretvalue",

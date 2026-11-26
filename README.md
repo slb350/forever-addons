@@ -4,7 +4,7 @@ Standalone addons for **World of Warcraft: Forever** (`1.60.1`, Interface `16001
 
 ## Addons
 
-- **`BreathAlert`** — Flashes a giant red countdown banner and plays a repeating submarine klaxon when underwater breath drops below 10 seconds. Options live under **Options > AddOns > BreathAlert**; `/ba test` runs a 5-second preview.
+- **`BreathAlert`** — Flashes a giant red countdown banner with a submarine klaxon when underwater breath drops below 10 seconds, and flashes an orange banner with a voice warning when a water breathing buff (Water Breathing, Unending Breath, or elixirs) has 10 seconds left. Options live under **Options > AddOns > BreathAlert**; `/ba test` previews low breath and `/ba testbuff` previews the expiring buff warning.
 
 ## Installing an addon
 
