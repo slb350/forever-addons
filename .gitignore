@@ -1,0 +1,31 @@
+# Agent instructions and local tooling
+AGENTS.md
+CLAUDE.md
+.agents/
+.claude/
+.cursor/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Build and release artifacts
+dist/
+*.zip
+*.tar.gz
+
+# Editor, temp, and tool caches
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+.luacheckcache

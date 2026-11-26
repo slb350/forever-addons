@@ -1,0 +1,39 @@
+# Forever AddOns
+
+Standalone addons for **World of Warcraft: Forever** (`1.60.1`, Interface `16001`). Each addon lives in its own top-level folder.
+
+## Addons
+
+- **`BreathAlert`** — Flashes a giant red countdown banner and plays a repeating submarine klaxon when underwater breath drops below 10 seconds. Options live under **Options > AddOns > BreathAlert**; `/ba test` runs a 5-second preview.
+
+## Installing an addon
+
+Download the latest zip from [GitHub Releases](https://github.com/slb350/forever-addons/releases/latest) and extract it directly into your WoW Forever `AddOns` directory:
+
+- **macOS:** `/Applications/World of Warcraft/_forever_/Interface/AddOns/`
+- **Windows:** `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\`
+
+Or symlink directly from a local checkout on macOS:
+
+```sh
+ln -s "$PWD/<AddonName>" "/Applications/World of Warcraft/_forever_/Interface/AddOns/<AddonName>"
+```
+
+Restart the game after adding a new addon folder. After that, `/reload` picks up edits to existing files.
+
+## Releases
+
+A `post-commit` hook (`.githooks/post-commit`) runs `scripts/release.sh` after every commit to zip each addon (excluding `tests/` and `.luacheckrc`) and update the rolling `latest` GitHub release.
+
+- Enable the hook in a fresh clone: `git config core.hooksPath .githooks`
+- Build zips locally without uploading: `./scripts/release.sh --local`
+- Skip the release hook for one commit: `SKIP_RELEASE=1 git commit ...`
+
+## Developing
+
+WoW Forever runs Vanilla content on the Retail (12.1) client engine, so addons target Interface `16001` and use Retail UI APIs (`Settings`, `MenuUtil`, `ScrollBox`, `C_CVar`, `C_EditMode`) while respecting 12.x restrictions (no `COMBAT_LOG_EVENT_UNFILTERED`, opaque secret values in restricted contexts).
+
+Tools used in this repo:
+- `luacheck` — Lua 5.1 linting
+- `luajit` — unit tests against a mock WoW API
+- `stylua` — Lua formatting

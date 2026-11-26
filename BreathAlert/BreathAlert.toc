@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: BreathAlert
+## Notes: Flashes a large red warning and plays a klaxon when underwater breath drops below 10 seconds.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: BreathAlertDB
+
+Core.lua
+Alert.lua
+Options.lua
