@@ -61,6 +61,7 @@ function _G.falsy(value, label)
 end
 
 dofile("LizQuest/tests/test_lizquest.lua")
+dofile("LizQuest/tests/test_modal_and_hider.lua")
 
 local failures = 0
 for _, t in ipairs(tests) do

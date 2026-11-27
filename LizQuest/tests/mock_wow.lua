@@ -86,6 +86,14 @@ function _G.CreateFrame(frameType, name, parent, template)
   function frame:SetWidth(w) self.width = w end
   function frame:SetHeight(h) self.height = h end
   function frame:GetHeight() return self.height end
+  function frame:SetParent(p)
+    if mock.inCombat and self.protectedParent then
+      error("Blocked SetParent during combat!")
+    end
+    self.parent = p
+  end
+  function frame:GetParent() return self.parent end
+  function frame:SetAllPoints(target) self.allPointsTarget = target or self.parent end
   function frame:SetPoint(...) self.point = { ... } end
   function frame:GetPoint()
     if self.point then
@@ -130,6 +138,19 @@ function _G.CreateFrame(frameType, name, parent, template)
     end
   end
   function frame:IsShown() return self.shown end
+  function frame:IsVisible()
+    if not self.shown then
+      return false
+    end
+    local p = self.parent
+    while p and type(p) == "table" and p.IsShown do
+      if not p:IsShown() then
+        return false
+      end
+      p = p.parent
+    end
+    return true
+  end
   function frame:SetAlpha(a) self.alpha = a end
   function frame:GetAlpha() return self.alpha end
   function frame:CreateTexture()
@@ -216,8 +237,13 @@ _G.C_QuestLog = {
   end,
   IsPushableQuest = function(questID) return mock.pushable[questID] == true end,
   CanAbandonQuest = function(questID) return mock.abandonable[questID] ~= false end,
+  GetSelectedQuest = function() return mock.selectedQuestID or 0 end,
   SetSelectedQuest = function(questID) mock.selectedQuestID = questID end,
   SetAbandonQuest = function() mock.abandonPrepared = mock.selectedQuestID end,
+  GetQuestTagInfo = function(questID) return mock.questTags[questID] end,
+  GetSuggestedGroupSize = function(questID) return mock.suggestedGroup[questID] or 0 end,
+  GetRequiredMoney = function(questID) return mock.requiredMoney[questID] or 0 end,
+  GetNextWaypointText = function(questID) return mock.waypointTexts[questID] end,
 }
 
 _G.C_SuperTrack = {
@@ -232,7 +258,60 @@ _G.C_Timer = {
     mock.timers[#mock.timers + 1] = handle
     return handle
   end,
+  After = function(delay, callback)
+    local handle = { fireAt = mock.now + delay, callback = callback, cancelled = false }
+    function handle:Cancel() self.cancelled = true end
+    mock.timers[#mock.timers + 1] = handle
+    return handle
+  end,
 }
+
+function _G.GetQuestLogQuestText()
+  local qid = mock.selectedQuestID
+  local entry = qid and mock.questTexts[qid] or nil
+  if entry then
+    return entry.description, entry.objectiveSummary
+  end
+  return nil, nil
+end
+
+function _G.GetQuestLogCompletionText(logIndex)
+  local info = logIndex and mock.questLog[logIndex] or nil
+  local qid = info and info.questID or mock.selectedQuestID
+  return qid and mock.completionTexts[qid] or nil
+end
+
+function _G.GetQuestLogRewardXP(questID)
+  return mock.rewardXP[questID or mock.selectedQuestID] or 0
+end
+
+function _G.GetQuestLogRewardMoney(questID)
+  return mock.rewardMoney[questID or mock.selectedQuestID] or 0
+end
+
+function _G.GetNumQuestLogRewards(questID)
+  local list = mock.rewardItems[questID or mock.selectedQuestID]
+  return list and #list or 0
+end
+
+function _G.GetQuestLogRewardInfo(index, questID)
+  local list = mock.rewardItems[questID or mock.selectedQuestID]
+  local item = list and list[index]
+  if not item then return nil end
+  return item.name, item.texture, item.count, item.quality, true, item.itemID
+end
+
+function _G.GetNumQuestLogChoices(questID)
+  local list = mock.choiceItems[questID or mock.selectedQuestID]
+  return list and #list or 0
+end
+
+function _G.GetQuestLogChoiceInfo(index)
+  local list = mock.choiceItems[mock.selectedQuestID]
+  local item = list and list[index]
+  if not item then return nil end
+  return item.name, item.texture, item.count, item.quality, true, item.itemID
+end
 
 function _G.GetQuestLogSpecialItemInfo(logIndex)
   local item = mock.specialItems[logIndex]
@@ -255,6 +334,9 @@ function _G.GetQuestLink(questID)
 end
 
 function _G.QuestMapFrame_OpenToQuestDetails(questID)
+  if mock.inCombat then
+    error("ADDON_ACTION_BLOCKED: QuestMapFrame_OpenToQuestDetails during combat!")
+  end
   mock.openedQuestLogIDs[#mock.openedQuestLogIDs + 1] = questID
 end
 
@@ -391,6 +473,16 @@ function mock.reset()
   mock.abandonable = {}
   mock.specialItems = {}
   mock.specialItemCooldowns = {}
+  mock.questTexts = {}
+  mock.completionTexts = {}
+  mock.questTags = {}
+  mock.suggestedGroup = {}
+  mock.requiredMoney = {}
+  mock.waypointTexts = {}
+  mock.rewardXP = {}
+  mock.rewardMoney = {}
+  mock.rewardItems = {}
+  mock.choiceItems = {}
   mock.inGroup = false
   mock.shiftDown = false
   mock.superTrackedID = 0
@@ -412,22 +504,41 @@ function mock.reset()
   _G.LizQuestDB = nil
   _G.SlashCmdList = {}
 
-  _G.ObjectiveTrackerFrame = _G.CreateFrame("Frame", "ObjectiveTrackerFrame", _G.UIParent)
+  _G.UIParentRightManagedFrameContainer = _G.CreateFrame("Frame", "UIParentRightManagedFrameContainer", _G.UIParent)
+  _G.ObjectiveTrackerFrame = _G.CreateFrame("Frame", "ObjectiveTrackerFrame", _G.UIParentRightManagedFrameContainer)
   _G.ObjectiveTrackerFrame.shown = true
   _G.ObjectiveTrackerFrame.alpha = 1
   _G.ObjectiveTrackerFrame.Header = _G.CreateFrame("Frame", nil, _G.ObjectiveTrackerFrame)
-  function _G.ObjectiveTrackerFrame:Update()
+  local rawUpdate = function(self)
     self.Header:Show()
-    self:SetShown(true)
+    self:Show()
+  end
+  _G.ObjectiveTrackerFrame.Update = rawUpdate
+  -- Simulate DirtiableMixin capturing original Update closure before addons load.
+  _G.ObjectiveTrackerFrame._dirtyUpdateClosure = function()
+    rawUpdate(_G.ObjectiveTrackerFrame)
   end
   _G.ObjectiveTrackerManager = {
-    Init = function()
-      _G.ObjectiveTrackerFrame:Update()
+    containers = { [_G.ObjectiveTrackerFrame] = true },
+    Init = function(self)
+      self:AddContainer(_G.ObjectiveTrackerFrame)
+      self:SetModuleContainer({}, _G.ObjectiveTrackerFrame)
+      self:UpdateAll()
     end,
+    AddContainer = function(self, container)
+      self.containers[container] = true
+    end,
+    SetModuleContainer = function() end,
     UpdateAll = function()
       _G.ObjectiveTrackerFrame:Update()
     end,
   }
+  _G.EditModeManagerFrame = _G.CreateFrame("Frame", "EditModeManagerFrame", _G.UIParent)
+  _G.EditModeManagerFrame.editModeActive = false
+  function _G.EditModeManagerFrame:IsEditModeActive()
+    return self.editModeActive
+  end
+  _G.EditModeManagerFrame:Hide()
 end
 
 mock.reset()

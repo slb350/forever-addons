@@ -5,7 +5,10 @@ local Actions = {}
 local MAX_SECURE_ITEMS = 12
 local itemButtons = {}
 local hookedFrames = {}
+local originalParents = {}
+local hiddenParent = nil
 local managerHooked = false
+local editModeHooked = false
 local isApplyingBlizzard = false
 local pendingBlizzardToggle = false
 local pendingItemRefresh = false
@@ -141,8 +144,16 @@ function Actions.MakeBorder(frame)
   return edges
 end
 
-function Actions.OpenQuestInLog(questID)
+function Actions.OpenQuestInLog(questID, questData)
   if not questID then
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    if ns.QuestModal and ns.QuestModal.Show then
+      ns.QuestModal.Show(questData or questID)
+    else
+      print(ns.L.MSG_COMBAT_QUEST_LOG)
+    end
     return
   end
   if QuestMapFrame_OpenToQuestDetails then
@@ -180,8 +191,13 @@ function Actions.OpenQuestContextMenu(owner, quest)
 
   MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
     rootDescription:CreateTitle(quest.title or "")
+    if ns.QuestModal and ns.QuestModal.Show then
+      rootDescription:CreateButton(L.MENU_QUEST_INFO, function()
+        ns.QuestModal.Show(quest)
+      end)
+    end
     rootDescription:CreateButton(L.MENU_OPEN_LOG, function()
-      Actions.OpenQuestInLog(qid)
+      Actions.OpenQuestInLog(qid, quest)
     end)
 
     if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
@@ -324,16 +340,57 @@ function Actions.UpdateItemCooldowns()
   end
 end
 
+local function ensureHiddenParent()
+  if not hiddenParent then
+    hiddenParent = CreateFrame("Frame", "LizQuestBlizzardHider", UIParent)
+    if hiddenParent.SetAllPoints then
+      hiddenParent:SetAllPoints(UIParent)
+    end
+    hiddenParent:Hide()
+  end
+  return hiddenParent
+end
+
+local function isEditModeActive()
+  return EditModeManagerFrame
+    and EditModeManagerFrame.IsEditModeActive
+    and EditModeManagerFrame:IsEditModeActive() == true
+end
+
+local function withApplyingGuard(fn)
+  if isApplyingBlizzard then
+    return
+  end
+  isApplyingBlizzard = true
+  pcall(fn)
+  isApplyingBlizzard = false
+end
+
 local function getBlizzardTrackers()
   local list = {}
-  if ObjectiveTrackerFrame then
-    list[#list + 1] = ObjectiveTrackerFrame
+  local seen = {}
+  local function add(frame)
+    if frame and not seen[frame] then
+      seen[frame] = true
+      list[#list + 1] = frame
+    end
   end
-  if WatchFrame then
-    list[#list + 1] = WatchFrame
+
+  add(ObjectiveTrackerFrame)
+  if ObjectiveTrackerManager and type(ObjectiveTrackerManager.containers) == "table" then
+    for container in pairs(ObjectiveTrackerManager.containers) do
+      if type(container) == "table" then
+        add(container)
+      end
+    end
   end
-  if QuestWatchFrame then
-    list[#list + 1] = QuestWatchFrame
+  add(WatchFrame)
+  add(QuestWatchFrame)
+  if QuestTimerFrame then
+    local p = QuestTimerFrame.GetParent and QuestTimerFrame:GetParent() or nil
+    if p ~= ObjectiveTrackerFrame and p ~= hiddenParent then
+      add(QuestTimerFrame)
+    end
   end
   return list
 end
@@ -343,46 +400,58 @@ local function enforceFrameState(tracker)
     return
   end
   local shouldHide = ns.db and ns.db.replaceDefault == true
-  isApplyingBlizzard = true
-
-  if shouldHide then
-    if tracker.SetAlpha then
-      tracker:SetAlpha(0)
-    end
-    if InCombatLockdown and InCombatLockdown() then
-      pendingBlizzardToggle = true
-    else
-      pendingBlizzardToggle = false
-      if tracker.Header and tracker.Header.Hide then
-        tracker.Header:Hide()
-      end
-      if tracker.IsShown and tracker:IsShown() then
-        tracker:Hide()
-      elseif not tracker.IsShown and tracker.Hide then
-        tracker:Hide()
-      end
-    end
-  else
-    if tracker.SetAlpha then
-      tracker:SetAlpha(1)
-    end
-    if InCombatLockdown and InCombatLockdown() then
-      pendingBlizzardToggle = true
-    else
-      pendingBlizzardToggle = false
-      if tracker.Header and tracker.Header.Show then
-        tracker.Header:Show()
-      end
-      if tracker.Show then
-        tracker:Show()
-      end
-      if tracker.Update then
-        pcall(tracker.Update, tracker)
-      end
-    end
+  if shouldHide and isEditModeActive() then
+    return
   end
 
-  isApplyingBlizzard = false
+  withApplyingGuard(function()
+    if shouldHide then
+      local hider = ensureHiddenParent()
+      if tracker.SetAlpha then
+        pcall(tracker.SetAlpha, tracker, 0)
+      end
+      if InCombatLockdown and InCombatLockdown() then
+        pendingBlizzardToggle = true
+      else
+        pendingBlizzardToggle = false
+        local curParent = tracker.GetParent and tracker:GetParent() or nil
+        if curParent and curParent ~= hider then
+          originalParents[tracker] = curParent
+        end
+        if tracker.SetParent and curParent ~= hider then
+          pcall(tracker.SetParent, tracker, hider)
+        end
+        if tracker.Header and tracker.Header.Hide then
+          pcall(tracker.Header.Hide, tracker.Header)
+        end
+        if tracker.Hide then
+          pcall(tracker.Hide, tracker)
+        end
+      end
+    else
+      if tracker.SetAlpha then
+        pcall(tracker.SetAlpha, tracker, 1)
+      end
+      if InCombatLockdown and InCombatLockdown() then
+        pendingBlizzardToggle = true
+      else
+        pendingBlizzardToggle = false
+        local curParent = tracker.GetParent and tracker:GetParent() or nil
+        if hiddenParent and curParent == hiddenParent and tracker.SetParent then
+          pcall(tracker.SetParent, tracker, originalParents[tracker] or UIParent)
+        end
+        if tracker.Header and tracker.Header.Show then
+          pcall(tracker.Header.Show, tracker.Header)
+        end
+        if tracker.Show then
+          pcall(tracker.Show, tracker)
+        end
+        if tracker.Update then
+          pcall(tracker.Update, tracker)
+        end
+      end
+    end
+  end)
 end
 
 local function hookBlizzardTracker(tracker)
@@ -417,10 +486,23 @@ local function hookBlizzardTracker(tracker)
     end
     if tracker.SetAlpha then
       hooksecurefunc(tracker, "SetAlpha", function(self, alpha)
-        if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and alpha and alpha > 0 then
-          isApplyingBlizzard = true
-          self:SetAlpha(0)
-          isApplyingBlizzard = false
+        if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not isEditModeActive() and alpha and alpha > 0 then
+          withApplyingGuard(function()
+            pcall(self.SetAlpha, self, 0)
+          end)
+        end
+      end)
+    end
+    if tracker.SetParent then
+      hooksecurefunc(tracker, "SetParent", function(self, newParent)
+        if isApplyingBlizzard then
+          return
+        end
+        if newParent and newParent ~= hiddenParent then
+          originalParents[self] = newParent
+        end
+        if ns.db and ns.db.replaceDefault and not isEditModeActive() and newParent ~= hiddenParent then
+          enforceFrameState(self)
         end
       end)
     end
@@ -428,10 +510,10 @@ local function hookBlizzardTracker(tracker)
 
   if tracker.Header and tracker.Header.HookScript then
     pcall(tracker.Header.HookScript, tracker.Header, "OnShow", function(header)
-      if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not (InCombatLockdown and InCombatLockdown()) then
-        isApplyingBlizzard = true
-        header:Hide()
-        isApplyingBlizzard = false
+      if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not isEditModeActive() and not (InCombatLockdown and InCombatLockdown()) then
+        withApplyingGuard(function()
+          pcall(header.Hide, header)
+        end)
       end
     end)
   end
@@ -440,15 +522,36 @@ end
 function Actions.ApplyBlizzardTrackerState()
   if not managerHooked and ObjectiveTrackerManager and hooksecurefunc then
     managerHooked = true
+    local function reapply()
+      if ns.db and ns.db.replaceDefault then
+        Actions.ApplyBlizzardTrackerState()
+      end
+    end
     if ObjectiveTrackerManager.Init then
-      hooksecurefunc(ObjectiveTrackerManager, "Init", function()
+      hooksecurefunc(ObjectiveTrackerManager, "Init", reapply)
+    end
+    if ObjectiveTrackerManager.UpdateAll then
+      hooksecurefunc(ObjectiveTrackerManager, "UpdateAll", reapply)
+    end
+    if ObjectiveTrackerManager.AddContainer then
+      hooksecurefunc(ObjectiveTrackerManager, "AddContainer", reapply)
+    end
+    if ObjectiveTrackerManager.SetModuleContainer then
+      hooksecurefunc(ObjectiveTrackerManager, "SetModuleContainer", reapply)
+    end
+  end
+
+  if not editModeHooked then
+    if EditModeManagerFrame and EditModeManagerFrame.HookScript then
+      editModeHooked = true
+      pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnHide", function()
         if ns.db and ns.db.replaceDefault then
           Actions.ApplyBlizzardTrackerState()
         end
       end)
-    end
-    if ObjectiveTrackerManager.UpdateAll then
-      hooksecurefunc(ObjectiveTrackerManager, "UpdateAll", function()
+    elseif EventRegistry and EventRegistry.RegisterCallback then
+      editModeHooked = true
+      pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", function()
         if ns.db and ns.db.replaceDefault then
           Actions.ApplyBlizzardTrackerState()
         end

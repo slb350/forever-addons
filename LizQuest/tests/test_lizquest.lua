@@ -276,7 +276,7 @@ test("empty zone auto-hide and collapsed header states", function()
   eq(frame:GetHeight(), 30, "collapsed frame shrinks to header height")
 end)
 
-test("quest click actions: left opens log, shift links chat, right opens context menu", function()
+test("quest click actions: left opens modal, shift links chat, right opens context menu", function()
   local ns = freshAddon(function()
     seedWestfallQuestLog()
     mock.inGroup = true
@@ -293,9 +293,12 @@ test("quest click actions: left opens log, shift links chat, right opens context
   end
   truthy(row, "rendered quest 22 row")
 
-  -- Left click -> Open Quest Log
+  -- Left click -> Toggle Quest Info modal
   row.scripts.OnClick(row, "LeftButton")
-  eq(mock.openedQuestLogIDs[1], 22, "left-click opens Quest Log to quest 22")
+  truthy(ns.QuestModal.IsShown(), "left-click opens Quest Info modal")
+  eq(ns.QuestModal.GetCurrentQuestID(), 22, "modal shows quest 22")
+  row.scripts.OnClick(row, "LeftButton")
+  falsy(ns.QuestModal.IsShown(), "second left-click on same quest toggles modal closed")
 
   -- Shift + Left click -> Link in chat
   mock.shiftDown = true
@@ -305,15 +308,22 @@ test("quest click actions: left opens log, shift links chat, right opens context
 
   -- Right click -> MenuUtil context menu
   row.scripts.OnClick(row, "RightButton")
-  truthy(mock.lastMenu and #mock.lastMenu >= 5, "context menu populated")
+  truthy(mock.lastMenu and #mock.lastMenu >= 6, "context menu populated with Quest Info and Quest Log")
 
-  -- Trigger "Pin Across Zones" button from menu
+  -- Trigger "Open in Quest Log" from context menu (out of combat)
+  local logBtn = nil
   local pinBtn = nil
   for _, item in ipairs(mock.lastMenu) do
-    if item.kind == "button" and item.text == ns.L.MENU_PIN then
+    if item.kind == "button" and item.text == ns.L.MENU_OPEN_LOG then
+      logBtn = item
+    elseif item.kind == "button" and item.text == ns.L.MENU_PIN then
       pinBtn = item
     end
   end
+  truthy(logBtn, "Open in Quest Log button present in menu")
+  logBtn.fn()
+  eq(mock.openedQuestLogIDs[1], 22, "menu Open in Quest Log opens Blizzard Quest Log out of combat")
+
   truthy(pinBtn, "Pin button present in menu")
   pinBtn.fn()
   truthy(ns.db.pinnedQuests[22], "menu Pin action pinned quest 22")

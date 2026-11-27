@@ -114,8 +114,10 @@ local function getQuestRow(index)
         ns.Actions.OpenQuestContextMenu(self, q)
       elseif IsShiftKeyDown and IsShiftKeyDown() then
         ns.Actions.LinkQuestInChat(q)
+      elseif ns.QuestModal and ns.QuestModal.Toggle then
+        ns.QuestModal.Toggle(q)
       else
-        ns.Actions.OpenQuestInLog(q.questID)
+        ns.Actions.OpenQuestInLog(q.questID, q)
       end
     end)
 
@@ -136,7 +138,16 @@ function Tracker.UpdateTimers()
   ns.Actions.UpdateQuestTimers()
 end
 
+function Tracker.OnCombatStart()
+  if ns.QuestModal and ns.QuestModal.UpdateCombatState then
+    ns.QuestModal.UpdateCombatState()
+  end
+end
+
 function Tracker.OnCombatEnd()
+  if ns.QuestModal and ns.QuestModal.UpdateCombatState then
+    ns.QuestModal.UpdateCombatState()
+  end
   local needBlizz, needItems = ns.Actions.HasPendingCombatWork()
   if needBlizz then
     ns.Actions.ApplyBlizzardTrackerState()
@@ -547,6 +558,9 @@ function Tracker.Render(data)
   contentFrame:SetHeight(bodyH)
   frame:SetHeight(HEADER_HEIGHT + math.min(MAX_BODY_HEIGHT, bodyH) + 4)
   ns.Actions.UpdateSecureItemButtons(frame, state.itemBindings)
+  if ns.QuestModal and ns.QuestModal.RefreshIfOpen then
+    ns.QuestModal.RefreshIfOpen()
+  end
 end
 
 Tracker.FormatTimer = ns.Actions.FormatTimer

@@ -216,10 +216,27 @@ eventFrame:RegisterEvent("QUEST_WATCH_UPDATE")
 eventFrame:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
 eventFrame:RegisterEvent("SUPER_TRACKING_CHANGED")
 eventFrame:RegisterEvent("BAG_UPDATE_COOLDOWN")
+eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+pcall(eventFrame.RegisterEvent, eventFrame, "EDIT_MODE_LAYOUTS_UPDATED")
+
+local function applyBlizzardDeferred()
+  if ns.Tracker and ns.Tracker.ApplyBlizzardTrackerState then
+    ns.Tracker.ApplyBlizzardTrackerState()
+    if C_Timer and C_Timer.After then
+      C_Timer.After(0, ns.Tracker.ApplyBlizzardTrackerState)
+    end
+  end
+end
 
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
+    if arg1 == "Blizzard_ObjectiveTracker" then
+      if ns.db then
+        applyBlizzardDeferred()
+      end
+      return
+    end
     if arg1 ~= addonName then
       return
     end
@@ -229,14 +246,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     end
     if ns.Tracker then
       ns.Tracker.EnsureFrame()
-      ns.Tracker.ApplyBlizzardTrackerState()
+      applyBlizzardDeferred()
     end
     scheduleRefresh()
   elseif event == "PLAYER_ENTERING_WORLD" or event == "VARIABLES_LOADED" then
-    if ns.Tracker then
-      ns.Tracker.ApplyBlizzardTrackerState()
-    end
+    applyBlizzardDeferred()
     scheduleRefresh()
+  elseif event == "EDIT_MODE_LAYOUTS_UPDATED" then
+    applyBlizzardDeferred()
   elseif event == "QUEST_WATCH_LIST_CHANGED" then
     if not isSyncingWatches then
       scheduleRefresh()
@@ -245,10 +262,17 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if ns.db and type(arg1) == "number" then
       ns.db.pinnedQuests[arg1] = nil
     end
+    if ns.QuestModal and ns.QuestModal.RefreshIfOpen then
+      ns.QuestModal.RefreshIfOpen(arg1)
+    end
     scheduleRefresh()
   elseif event == "BAG_UPDATE_COOLDOWN" then
     if ns.Tracker and ns.Tracker.UpdateItemCooldowns then
       ns.Tracker.UpdateItemCooldowns()
+    end
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    if ns.Tracker and ns.Tracker.OnCombatStart then
+      ns.Tracker.OnCombatStart()
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
     if ns.Tracker and ns.Tracker.OnCombatEnd then
