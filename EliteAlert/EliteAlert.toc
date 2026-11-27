@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: EliteAlert
+## Notes: Shows a giant golden winged skull overlay when targeting an Elite or Boss creature outside dungeons.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: EliteAlertDB
+
+Core.lua
+Display.lua
+Options.lua
