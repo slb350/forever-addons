@@ -26,10 +26,9 @@ Restart the game after adding a new addon folder. After that, `/reload` picks up
 
 ## Releases
 
-A `post-commit` hook (`.githooks/post-commit`) runs `scripts/release.sh` after every commit to zip each addon (excluding `tests/` and `.luacheckrc`), tag a new release (`vYYYY.MM.DD.N`), push to GitHub, and publish a new GitHub Release marked as Latest.
+A `post-commit` hook (`.githooks/post-commit`) runs `scripts/release.sh` after every commit to zip each addon (excluding `tests/` and `.luacheckrc`) and update the rolling `latest` GitHub release.
 
 - Enable the hook in a fresh clone: `git config core.hooksPath .githooks`
-- Cut a new GitHub release manually: `./scripts/release.sh` (or `./scripts/release.sh v1.2.3`)
 - Build zips locally without uploading: `./scripts/release.sh --local`
 - Skip the release hook for one commit: `SKIP_RELEASE=1 git commit ...`
 
