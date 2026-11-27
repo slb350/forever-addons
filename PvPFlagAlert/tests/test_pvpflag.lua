@@ -8,32 +8,45 @@ test("hidden when PvP flag is off", function()
   eq(frame.mouseEnabled, false, "click-through overlay")
 end)
 
-test("shows giant crossed swords at 80% opacity with live countdown when PvP timer runs", function()
+test("shows crossed swords during first 10s and last 10s of PvP flag and hides in between", function()
   local ns = freshAddon(function()
     mock.isPvP = true
     mock.pvpTimerRunning = true
-    mock.pvpTimerMs = 285000 -- 4:45
+    mock.pvpTimerMs = 295000 -- 4:55 (within first 10s of 5:00 flag)
   end)
 
   local frame = ns.Display.GetFrame()
-  truthy(frame:IsShown(), "shown when PvP flagged")
+  truthy(frame:IsShown(), "shown during first 10s of PvP flag")
   eq(frame:GetAlpha(), 0.80, "default opacity is 80%")
   eq(frame.textures[1].texture, "Interface\\AddOns\\PvPFlagAlert\\Media\\CrossedSwords.tga", "crossed swords TGA loaded")
 
   local label, timer = ns.Display.GetTexts()
   eq(label, "PVP FLAGGED", "label text")
-  eq(timer, "4:45", "initial countdown formatted M:SS")
+  eq(timer, "4:55", "initial countdown formatted M:SS")
 
-  -- Advance 0.5s (below 1s resync): countdown decrements smoothly
+  -- Advance 0.5s (still within first 10s): countdown stays visible
   mock.advance(0.5)
+  truthy(frame:IsShown(), "still shown at 4:54.5")
   local _, timer2 = ns.Display.GetTexts()
-  eq(timer2, "4:45", "ceil(284.5s) still 4:45")
+  eq(timer2, "4:55", "ceil(294.5s) still 4:55")
+
+  -- Crossing below 4:50 (290s) hides the overlay until the final 10s
+  mock.pvpTimerMs = 285000 -- 4:45
+  mock.advance(5)
+  falsy(frame:IsShown(), "hides after first 10s of PvP flag")
+
+  -- Background watcher wakes the overlay back up automatically when entering last 10s
+  mock.pvpTimerMs = 9500 -- 0:10
+  mock.advance(1.0)
+  truthy(frame:IsShown(), "re-appears automatically in last 10s")
+  local _, timer3 = ns.Display.GetTexts()
+  eq(timer3, "0:10", "countdown shows 0:10 in last 10s")
 
   -- Simulate timer ticking down to 5 seconds left
   mock.pvpTimerMs = 5000
   mock.fireEvent("PVP_TIMER_UPDATE")
-  local _, timer3 = ns.Display.GetTexts()
-  eq(timer3, "0:05", "countdown updates on PVP_TIMER_UPDATE")
+  local _, timer4 = ns.Display.GetTexts()
+  eq(timer4, "0:05", "countdown updates on PVP_TIMER_UPDATE")
 
   -- Flag expires
   mock.isPvP = false
@@ -43,7 +56,7 @@ test("shows giant crossed swords at 80% opacity with live countdown when PvP tim
   falsy(frame:IsShown(), "hides when PvP flag drops")
 end)
 
-test("shows ACTIVE when PvP flag is permanent (301000 sentinel)", function()
+test("shows ACTIVE for first 10s when PvP flag is permanent (301000 sentinel) then hides", function()
   local ns = freshAddon(function()
     mock.isPvP = true
     mock.pvpTimerRunning = false
@@ -51,10 +64,22 @@ test("shows ACTIVE when PvP flag is permanent (301000 sentinel)", function()
   end)
 
   local frame = ns.Display.GetFrame()
-  truthy(frame:IsShown(), "shown for permanent PvP flag")
+  truthy(frame:IsShown(), "shown for first 10s of permanent PvP flag")
   local label, timer = ns.Display.GetTexts()
   eq(label, "PVP FLAGGED", "label")
   eq(timer, "ACTIVE", "shows ACTIVE when no countdown timer")
+
+  -- After 10s, permanent flag overlay hides until flag drops and re-flags or countdown starts
+  mock.advance(10.1)
+  falsy(frame:IsShown(), "hides after initial 10s of permanent flag")
+
+  -- Turning /pvp off starts 5:00 countdown -> shows again for first 10s of countdown
+  mock.pvpTimerRunning = true
+  mock.pvpTimerMs = 299000
+  mock.fireEvent("PVP_TIMER_UPDATE")
+  truthy(frame:IsShown(), "shows again when 5:00 countdown starts")
+  local _, cdTimer = ns.Display.GetTexts()
+  eq(cdTimer, "4:59", "shows countdown starting at 4:59")
 end)
 
 test("shows FFA PVP label for Free-For-All PvP zones", function()
@@ -141,23 +166,30 @@ test("shows crossed swords with no countdown when targeting a PvP-flagged NPC or
   mock.fireEvent("UNIT_FACTION", "target")
   falsy(frame:IsShown(), "hides when target is no longer PvP flagged")
 
-  -- Targeting a PvP-flagged unit does not override player's own PvP countdown
+  -- Targeting a PvP-flagged unit does not override player's own active PvP window
   mock.targetIsPvP = true
   mock.isPvP = true
   mock.pvpTimerRunning = true
-  mock.pvpTimerMs = 120000
+  mock.pvpTimerMs = 296000
   mock.fireEvent("PLAYER_TARGET_CHANGED")
   local selfLabel, selfTimer = ns.Display.GetTexts()
-  eq(selfLabel, "PVP FLAGGED", "player own PvP flag takes priority")
-  eq(selfTimer, "2:00", "player countdown still shown")
+  eq(selfLabel, "PVP FLAGGED", "player own PvP flag takes priority during active window")
+  eq(selfTimer, "4:56", "player countdown still shown")
 
-  -- Player flag drops while still targeting PvP unit -> falls back to target alert
+  -- During quiet middle window (4:50 -> 0:10), PvP target warning still shows with no countdown
+  mock.pvpTimerMs = 120000
+  mock.fireEvent("PVP_TIMER_UPDATE")
+  local midLabel, midTimer = ns.Display.GetTexts()
+  eq(midLabel, "TARGET PVP FLAGGED", "target warning shows during quiet middle window")
+  eq(midTimer, "", "target warning has no countdown")
+
+  -- Player flag drops while still targeting PvP unit -> stays on target alert
   mock.isPvP = false
   mock.pvpTimerRunning = false
   mock.fireEvent("PLAYER_PVP_FLAG_CHANGED", false)
   truthy(frame:IsShown(), "stays shown for PvP target after self flag drops")
   local fallbackLabel, fallbackTimer = ns.Display.GetTexts()
-  eq(fallbackLabel, "TARGET PVP FLAGGED", "switches to target alert")
+  eq(fallbackLabel, "TARGET PVP FLAGGED", "keeps target alert")
   eq(fallbackTimer, "", "countdown cleared for target alert")
 
   -- Clearing target hides overlay

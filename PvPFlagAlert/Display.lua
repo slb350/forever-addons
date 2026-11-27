@@ -56,11 +56,14 @@ local function ensureFrame()
 
     if currentState.remainingMs ~= nil then
       currentState.remainingMs = currentState.remainingMs - (elapsed * 1000)
-      if currentState.remainingMs <= 0 then
+      if currentState.remainingMs <= 0 or (currentState.hideBelowMs and currentState.remainingMs <= currentState.hideBelowMs) then
         ns.EvaluatePvP()
         return
       end
       timerFS:SetText(ns.FormatCountdown(currentState.remainingMs))
+    elseif currentState.hideAt and GetTime() >= currentState.hideAt then
+      ns.EvaluatePvP()
+      return
     end
 
     -- Periodically re-sync live state in case server refreshes the 5:00 timer.

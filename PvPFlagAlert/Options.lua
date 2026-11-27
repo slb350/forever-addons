@@ -67,7 +67,7 @@ function ns.RegisterOptions()
   Settings.CreateCheckbox(
     category,
     enabledSetting,
-    "Show giant crossed swords with a countdown timer whenever your PvP flag is active."
+    "Show giant crossed swords with a countdown timer for the first 10 seconds and last 10 seconds of your PvP flag."
   )
 
   local targetSetting = Settings.RegisterAddOnSetting(

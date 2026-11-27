@@ -8,8 +8,14 @@ local DEFAULT_DB = {
   hideInPvPInstances = false,
 }
 
--- GetPVPTimer() returns 301000 ms (5m01s) when PvP is permanently on (/pvp or PvP zone).
+-- GetPVPTimer() returns 301000 ms (5m01s) when PvP is permanently on (/pvp or PvP zone),
+-- and counts down from 300000 ms (5m00s) to 0 when dropping off.
 local PERMANENT_TIMER_SENTINEL_MS = 301000
+local FULL_PVP_TIMER_MS = 300000
+local ALERT_WINDOW_SEC = 10
+local ALERT_WINDOW_MS = ALERT_WINDOW_SEC * 1000
+local FIRST_WINDOW_MIN_MS = FULL_PVP_TIMER_MS - ALERT_WINDOW_MS
+local WATCH_INTERVAL_SEC = 0.5
 
 local function isSecret(value)
   return issecretvalue ~= nil and issecretvalue(value)
@@ -53,7 +59,13 @@ ns.initDB = initDB
 
 -- State:
 -- testEndTime: GetTime() timestamp when /pvpflag test preview ends, or nil.
+-- wasSelfFlagged: tracks unflagged -> permanently flagged transitions for the initial 10s alert.
+-- permanentAlertUntil: GetTime() timestamp when a permanent-flag alert hides, or nil.
 local testEndTime = nil
+local wasSelfFlagged = false
+local permanentAlertUntil = nil
+local watchElapsed = 0
+local eventFrame = CreateFrame("Frame")
 
 local function isSuppressedByInstance()
   if not (ns.db and ns.db.hideInPvPInstances and IsInInstance) then
@@ -63,18 +75,23 @@ local function isSuppressedByInstance()
   return inInstance and (instanceType == "pvp" or instanceType == "arena")
 end
 
--- Returns { active = bool, ffa = bool, remainingMs = number|nil, isTest = bool, isTarget = bool }
+-- Returns { active = bool, ffa = bool, remainingMs = number|nil, isTest = bool, isTarget = bool,
+--           selfFlagged = bool, hideBelowMs = number|nil, hideAt = number|nil }
 local function queryPvPState()
+  local now = GetTime()
+
   if testEndTime then
-    local remaining = (testEndTime - GetTime()) * 1000
+    local remaining = (testEndTime - now) * 1000
     if remaining > 0 then
-      return { active = true, ffa = false, remainingMs = remaining, isTest = true, isTarget = false }
+      return { active = true, ffa = false, remainingMs = remaining, isTest = true, isTarget = false, selfFlagged = false }
     end
     testEndTime = nil
   end
 
   if not (ns.db and ns.db.enabled) or isSuppressedByInstance() then
-    return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false }
+    wasSelfFlagged = false
+    permanentAlertUntil = nil
+    return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false, selfFlagged = false }
   end
 
   local rawPvP = UnitIsPVP and UnitIsPVP("player") or false
@@ -98,14 +115,51 @@ local function queryPvPState()
     end
   end
 
-  if isPvP or isFFA or remainingMs ~= nil then
-    return {
-      active = true,
-      ffa = isFFA,
-      remainingMs = remainingMs,
-      isTest = false,
-      isTarget = false,
-    }
+  local selfFlagged = isPvP or isFFA or remainingMs ~= nil
+  if selfFlagged then
+    if remainingMs ~= nil then
+      wasSelfFlagged = true
+      permanentAlertUntil = nil
+      if remainingMs > FIRST_WINDOW_MIN_MS then
+        return {
+          active = true,
+          ffa = isFFA,
+          remainingMs = remainingMs,
+          isTest = false,
+          isTarget = false,
+          selfFlagged = true,
+          hideBelowMs = FIRST_WINDOW_MIN_MS,
+        }
+      elseif remainingMs <= ALERT_WINDOW_MS then
+        return {
+          active = true,
+          ffa = isFFA,
+          remainingMs = remainingMs,
+          isTest = false,
+          isTarget = false,
+          selfFlagged = true,
+        }
+      end
+    else
+      if not wasSelfFlagged then
+        wasSelfFlagged = true
+        permanentAlertUntil = now + ALERT_WINDOW_SEC
+      end
+      if permanentAlertUntil and now < permanentAlertUntil then
+        return {
+          active = true,
+          ffa = isFFA,
+          remainingMs = nil,
+          isTest = false,
+          isTarget = false,
+          selfFlagged = true,
+          hideAt = permanentAlertUntil,
+        }
+      end
+    end
+  else
+    wasSelfFlagged = false
+    permanentAlertUntil = nil
   end
 
   if ns.db.warnOnPvPTarget and UnitExists and UnitExists("target") then
@@ -123,12 +177,13 @@ local function queryPvPState()
           remainingMs = nil,
           isTest = false,
           isTarget = true,
+          selfFlagged = selfFlagged,
         }
       end
     end
   end
 
-  return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false }
+  return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false, selfFlagged = selfFlagged }
 end
 
 local function formatCountdown(remainingMs)
@@ -141,7 +196,29 @@ local function formatCountdown(remainingMs)
   return string.format("%d:%02d", mins, secs)
 end
 
-local function evaluatePvP()
+local evaluatePvP
+
+local function onBackgroundWatch(_, elapsed)
+  watchElapsed = watchElapsed + (elapsed or 0)
+  if watchElapsed < WATCH_INTERVAL_SEC then
+    return
+  end
+  watchElapsed = 0
+  evaluatePvP()
+end
+
+local function updateBackgroundWatcher(state)
+  -- While self-flagged and the overlay is hidden during the middle of the 5m timer,
+  -- poll periodically so the overlay wakes up automatically for the final 10s.
+  if state and state.selfFlagged and not state.active then
+    eventFrame:SetScript("OnUpdate", onBackgroundWatch)
+  else
+    eventFrame:SetScript("OnUpdate", nil)
+    watchElapsed = 0
+  end
+end
+
+evaluatePvP = function()
   if not ns.db then
     return
   end
@@ -149,6 +226,7 @@ local function evaluatePvP()
   if ns.Display then
     ns.Display.UpdateState(state)
   end
+  updateBackgroundWatcher(state)
   return state
 end
 
@@ -172,7 +250,6 @@ ns.FormatCountdown = formatCountdown
 ns.EvaluatePvP = evaluatePvP
 
 -- Event driver
-local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PLAYER_PVP_FLAG_CHANGED")
