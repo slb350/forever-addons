@@ -7,6 +7,8 @@ globals = {
   "GetTime",
   "UnitExists",
   "UnitIsUnit",
+  "UnitIsPlayer",
+  "UnitCanAttack",
   "UnitIsPVP",
   "UnitIsPVPFreeForAll",
   "IsPVPTimerRunning",

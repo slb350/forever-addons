@@ -18,6 +18,17 @@ function _G.UnitIsUnit(a, b)
   end
   return a == b
 end
+function _G.UnitIsPlayer(unit)
+  if unit == "player" then return true end
+  if unit == "target" then return mock.targetExists and mock.targetIsPlayer or false end
+  return false
+end
+function _G.UnitCanAttack(a, b)
+  if a == "player" and b == "target" then
+    return mock.targetExists and mock.targetCanAttack or false
+  end
+  return false
+end
 function _G.UnitIsPVP(unit)
   if unit == "player" then return mock.isPvP end
   if unit == "target" then return mock.targetExists and mock.targetIsPvP or false end
@@ -163,6 +174,8 @@ function mock.reset()
   mock.isFFA = false
   mock.targetExists = false
   mock.targetIsSelf = false
+  mock.targetIsPlayer = false
+  mock.targetCanAttack = true
   mock.targetIsPvP = false
   mock.targetIsFFA = false
   mock.pvpTimerRunning = false

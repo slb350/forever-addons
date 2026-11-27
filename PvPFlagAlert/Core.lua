@@ -171,14 +171,21 @@ local function queryPvPState()
       local targetPvP = (not isSecret(rawTargetPvP)) and (rawTargetPvP == true or rawTargetPvP == 1)
       local targetFFA = (not isSecret(rawTargetFFA)) and (rawTargetFFA == true or rawTargetFFA == 1)
       if targetPvP or targetFFA then
-        return {
-          active = true,
-          ffa = targetFFA,
-          remainingMs = nil,
-          isTest = false,
-          isTarget = true,
-          selfFlagged = selfFlagged,
-        }
+        local rawIsPlayer = UnitIsPlayer and UnitIsPlayer("target") or false
+        local rawCanAttack = UnitCanAttack and UnitCanAttack("player", "target") or false
+        local targetIsPlayer = (not isSecret(rawIsPlayer)) and (rawIsPlayer == true or rawIsPlayer == 1)
+        local targetCanAttack = (not isSecret(rawCanAttack)) and (rawCanAttack == true or rawCanAttack == 1)
+        -- Skip friendly NPCs (vendors, flight masters, town guards); still warn on PvP players and attackable NPCs.
+        if targetIsPlayer or targetCanAttack then
+          return {
+            active = true,
+            ffa = targetFFA,
+            remainingMs = nil,
+            isTest = false,
+            isTarget = true,
+            selfFlagged = selfFlagged,
+          }
+        end
       end
     end
   end

@@ -205,6 +205,32 @@ test("shows crossed swords with no countdown when targeting a PvP-flagged NPC or
   falsy(frame:IsShown(), "hidden when warnOnPvPTarget option is off")
 end)
 
+test("ignores friendly PvP-flagged NPCs like vendors and flight masters, but warns on friendly PvP players and hostile PvP NPCs", function()
+  local ns = freshAddon(function()
+    mock.targetExists = true
+    mock.targetIsPvP = true
+    mock.targetIsPlayer = false
+    mock.targetCanAttack = false -- Friendly vendor / flight master / guard
+  end)
+
+  local frame = ns.Display.GetFrame()
+  falsy(frame:IsShown(), "friendly PvP-flagged NPC does not trigger alert")
+
+  -- Friendly PvP-flagged player still triggers alert
+  mock.targetIsPlayer = true
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  truthy(frame:IsShown(), "friendly PvP-flagged player triggers alert")
+  local label, timer = ns.Display.GetTexts()
+  eq(label, "TARGET PVP FLAGGED", "friendly PvP player label")
+  eq(timer, "", "no countdown for friendly PvP player")
+
+  -- Enemy PvP-flagged NPC (attackable) still triggers alert
+  mock.targetIsPlayer = false
+  mock.targetCanAttack = true
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  truthy(frame:IsShown(), "hostile/attackable PvP-flagged NPC triggers alert")
+end)
+
 test("ignores self-targeting and secret target PvP flags safely", function()
   local ns = freshAddon(function()
     mock.targetExists = true
