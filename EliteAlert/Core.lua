@@ -70,8 +70,23 @@ local function isSuppressedByDungeon()
   return inInstance and (instanceType == "party" or instanceType == "raid" or instanceType == "scenario")
 end
 
+local function isInCombat()
+  if InCombatLockdown and InCombatLockdown() then
+    return true
+  end
+  if UnitAffectingCombat and safeBool(UnitAffectingCombat("player")) then
+    return true
+  end
+  return false
+end
+
 -- Returns { active = bool, kind = "elite"|"rareelite"|"worldboss"|nil, isTest = bool, hideAt = number|nil }
 local function queryTargetState()
+  if isInCombat() then
+    testEndTime = nil
+    return { active = false, kind = nil, isTest = false }
+  end
+
   if testEndTime then
     if GetTime() < testEndTime then
       return { active = true, kind = testKind, isTest = true, hideAt = testEndTime }
@@ -147,6 +162,8 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 local targetUnitEvents = {
   "UNIT_CLASSIFICATION_CHANGED",

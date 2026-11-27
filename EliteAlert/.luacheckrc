@@ -12,6 +12,7 @@ globals = {
   "UnitIsDeadOrGhost",
   "IsInInstance",
   "InCombatLockdown",
+  "UnitAffectingCombat",
   "issecretvalue",
   "Settings",
   "MinimalSliderWithSteppersMixin",

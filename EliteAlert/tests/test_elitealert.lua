@@ -128,3 +128,29 @@ test("handles secret values and clamps SavedVariables safely", function()
   eq(#mock.registeredCategories, 1, "Settings category registered")
   eq(#mock.settingsControls, 4, "2 checkboxes + 2 sliders registered")
 end)
+
+test("hides warning skull in combat and restores when combat ends", function()
+  local ns = freshAddon(function()
+    mock.targetExists = true
+    mock.targetClassification = "elite"
+  end)
+
+  local frame = ns.Display.GetFrame()
+  truthy(frame:IsShown(), "shown out of combat for elite target")
+
+  -- Entering combat hides the skull immediately
+  mock.inCombat = true
+  mock.fireEvent("PLAYER_REGEN_DISABLED")
+  falsy(frame:IsShown(), "hidden when entering combat")
+
+  -- Swapping to another elite/boss target while in combat keeps it hidden
+  mock.targetClassification = "worldboss"
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(frame:IsShown(), "stays hidden when changing targets in combat")
+
+  -- Leaving combat re-evaluates and shows again if still targeting a live elite/boss
+  mock.inCombat = false
+  mock.fireEvent("PLAYER_REGEN_ENABLED")
+  truthy(frame:IsShown(), "restored after leaving combat")
+  eq(ns.Display.GetText(), "BOSS", "shows current target classification after combat")
+end)

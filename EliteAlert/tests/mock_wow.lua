@@ -14,6 +14,7 @@ function _G.UnitIsPlayer(unit) return unit == "target" and mock.targetIsPlayer o
 function _G.UnitIsDeadOrGhost(unit) return unit == "target" and mock.targetIsDead or false end
 function _G.IsInInstance() return mock.inInstance, mock.instanceType end
 function _G.InCombatLockdown() return mock.inCombat end
+function _G.UnitAffectingCombat(unit) return unit == "player" and mock.inCombat or false end
 function _G.issecretvalue(v) return v == mock.secretSentinel end
 
 local function makeTexture()
