@@ -1,0 +1,274 @@
+local _, ns = ...
+
+local Actions = {}
+
+local MAX_SECURE_ITEMS = 12
+local itemButtons = {}
+local blizzardHooked = false
+local pendingBlizzardToggle = false
+local pendingItemRefresh = false
+
+function Actions.MakeBorder(frame)
+  local edges = {}
+  local top = frame:CreateTexture(nil, "BORDER")
+  top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+  top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+  top:SetHeight(1)
+
+  local bottom = frame:CreateTexture(nil, "BORDER")
+  bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+  bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+  bottom:SetHeight(1)
+
+  local left = frame:CreateTexture(nil, "BORDER")
+  left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+  left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+  left:SetWidth(1)
+
+  local right = frame:CreateTexture(nil, "BORDER")
+  right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+  right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+  right:SetWidth(1)
+
+  function edges.SetColor(_, r, g, b, a)
+    top:SetColorTexture(r, g, b, a)
+    bottom:SetColorTexture(r, g, b, a)
+    left:SetColorTexture(r, g, b, a)
+    right:SetColorTexture(r, g, b, a)
+  end
+
+  return edges
+end
+
+function Actions.OpenQuestInLog(questID)
+  if not questID then
+    return
+  end
+  if QuestMapFrame_OpenToQuestDetails then
+    QuestMapFrame_OpenToQuestDetails(questID)
+    return
+  end
+  if C_QuestLog and C_QuestLog.SetSelectedQuest then
+    C_QuestLog.SetSelectedQuest(questID)
+  end
+  if ToggleQuestLog then
+    ToggleQuestLog()
+  end
+end
+
+function Actions.LinkQuestInChat(quest)
+  local link = GetQuestLink and GetQuestLink(quest.questID) or nil
+  if not link then
+    link = string.format("|cffffff00|Hquest:%d:%d|h[%s]|h|r", quest.questID, quest.level or 0, quest.title or "")
+  end
+  if ChatFrameUtil and ChatFrameUtil.InsertLink then
+    ChatFrameUtil.InsertLink(link)
+  elseif ChatEdit_InsertLink then
+    ChatEdit_InsertLink(link)
+  end
+end
+
+function Actions.OpenQuestContextMenu(owner, quest)
+  if not (MenuUtil and MenuUtil.CreateContextMenu and quest) then
+    return
+  end
+  local L = ns.L
+  local qid = quest.questID
+  local superID = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID() or nil
+  local isPinned = ns.db and ns.db.pinnedQuests and ns.db.pinnedQuests[qid] == true or false
+
+  MenuUtil.CreateContextMenu(owner, function(_, rootDescription)
+    rootDescription:CreateTitle(quest.title or "")
+    rootDescription:CreateButton(L.MENU_OPEN_LOG, function()
+      Actions.OpenQuestInLog(qid)
+    end)
+
+    if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+      local superLabel = (superID == qid) and L.MENU_STOP_SUPER_TRACK or L.MENU_SUPER_TRACK
+      rootDescription:CreateButton(superLabel, function()
+        C_SuperTrack.SetSuperTrackedQuestID((superID == qid) and 0 or qid)
+      end)
+    end
+
+    rootDescription:CreateButton(isPinned and L.MENU_UNPIN or L.MENU_PIN, function()
+      if ns.TogglePinQuest then
+        ns.TogglePinQuest(qid)
+      end
+    end)
+
+    if C_QuestLog and C_QuestLog.IsPushableQuest and C_QuestLog.IsPushableQuest(qid) and IsInGroup and IsInGroup() then
+      rootDescription:CreateButton(L.MENU_SHARE, function()
+        if C_QuestLog.SetSelectedQuest then
+          C_QuestLog.SetSelectedQuest(qid)
+        end
+        if QuestLogPushQuest then
+          QuestLogPushQuest()
+        end
+      end)
+    end
+
+    if C_QuestLog and C_QuestLog.CanAbandonQuest and C_QuestLog.CanAbandonQuest(qid) then
+      if rootDescription.CreateDivider then
+        rootDescription:CreateDivider()
+      end
+      rootDescription:CreateButton("|cffff6666" .. L.MENU_ABANDON .. "|r", function()
+        if C_QuestLog.SetSelectedQuest then
+          C_QuestLog.SetSelectedQuest(qid)
+        end
+        if C_QuestLog.SetAbandonQuest then
+          C_QuestLog.SetAbandonQuest()
+        end
+        if StaticPopup_Show then
+          StaticPopup_Show("ABANDON_QUEST", quest.title or "")
+        end
+      end)
+    end
+  end)
+end
+
+function Actions.EnsureSecureItemPool(parent)
+  if #itemButtons > 0 or (InCombatLockdown and InCombatLockdown()) then
+    return
+  end
+  for i = 1, MAX_SECURE_ITEMS do
+    local btn = CreateFrame("Button", "LizQuestItemButton" .. i, parent, "SecureActionButtonTemplate")
+    btn:SetSize(28, 28)
+    btn:RegisterForClicks("AnyUp", "AnyDown")
+    btn:Hide()
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.07, 0.09, 0.11, 0.95)
+
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+    icon:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    btn.icon = icon
+
+    btn.border = Actions.MakeBorder(btn)
+    btn.border:SetColor(0.85, 0.68, 0.31, 0.92)
+
+    local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+    cd:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+    cd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
+    btn.cooldown = cd
+
+    btn:SetScript("OnEnter", function(self)
+      if not GameTooltip then
+        return
+      end
+      GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+      if self.questLogIndex and GameTooltip.SetQuestLogSpecialItem then
+        GameTooltip:SetQuestLogSpecialItem(self.questLogIndex)
+      elseif self.itemLink and GameTooltip.SetHyperlink then
+        GameTooltip:SetHyperlink(self.itemLink)
+      end
+      GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+      if GameTooltip then
+        GameTooltip:Hide()
+      end
+    end)
+
+    itemButtons[i] = btn
+  end
+end
+
+function Actions.UpdateSecureItemButtons(parent, itemBindings)
+  if InCombatLockdown and InCombatLockdown() then
+    pendingItemRefresh = true
+    return
+  end
+  pendingItemRefresh = false
+  Actions.EnsureSecureItemPool(parent)
+
+  local showItems = ns.db and ns.db.showQuestItems == true
+  for i = 1, #itemButtons do
+    local btn = itemButtons[i]
+    local binding = showItems and itemBindings[i] or nil
+    if binding and binding.item and binding.row then
+      btn.questLogIndex = binding.item.questLogIndex
+      btn.itemLink = binding.item.link
+      btn:SetAttribute("type", "item")
+      btn:SetAttribute("item", binding.item.link)
+      if binding.item.icon then
+        btn.icon:SetTexture(binding.item.icon)
+      end
+      btn:ClearAllPoints()
+      btn:SetPoint("TOPRIGHT", binding.row, "TOPLEFT", -6, -1)
+      btn:Show()
+      if GetQuestLogSpecialItemCooldown and CooldownFrame_Set and binding.item.questLogIndex then
+        local start, duration, enable = GetQuestLogSpecialItemCooldown(binding.item.questLogIndex)
+        CooldownFrame_Set(btn.cooldown, start or 0, duration or 0, enable)
+      end
+    else
+      btn.questLogIndex = nil
+      btn.itemLink = nil
+      btn:Hide()
+    end
+  end
+end
+
+function Actions.UpdateItemCooldowns()
+  if not (GetQuestLogSpecialItemCooldown and CooldownFrame_Set) then
+    return
+  end
+  for _, btn in ipairs(itemButtons) do
+    if btn:IsShown() and btn.questLogIndex then
+      local start, duration, enable = GetQuestLogSpecialItemCooldown(btn.questLogIndex)
+      CooldownFrame_Set(btn.cooldown, start or 0, duration or 0, enable)
+    end
+  end
+end
+
+function Actions.ApplyBlizzardTrackerState()
+  local tracker = ObjectiveTrackerFrame
+  if not tracker then
+    return
+  end
+
+  if not blizzardHooked and hooksecurefunc then
+    blizzardHooked = true
+    hooksecurefunc(tracker, "Show", function(self)
+      if not (ns.db and ns.db.replaceDefault) then
+        return
+      end
+      if InCombatLockdown and InCombatLockdown() then
+        if self.SetAlpha then
+          self:SetAlpha(0)
+        end
+        pendingBlizzardToggle = true
+      else
+        self:Hide()
+      end
+    end)
+  end
+
+  local shouldHide = ns.db and ns.db.replaceDefault == true
+  if InCombatLockdown and InCombatLockdown() then
+    if tracker.SetAlpha then
+      tracker:SetAlpha(shouldHide and 0 or 1)
+    end
+    pendingBlizzardToggle = true
+    return
+  end
+
+  pendingBlizzardToggle = false
+  if tracker.SetAlpha then
+    tracker:SetAlpha(1)
+  end
+  if shouldHide then
+    tracker:Hide()
+  else
+    tracker:Show()
+  end
+end
+
+function Actions.HasPendingCombatWork()
+  return pendingBlizzardToggle, pendingItemRefresh
+end
+
+Actions.MAX_SECURE_ITEMS = MAX_SECURE_ITEMS
+ns.Actions = Actions

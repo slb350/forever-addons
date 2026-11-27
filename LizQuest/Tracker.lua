@@ -1,0 +1,521 @@
+local _, ns = ...
+
+local Tracker = {}
+
+local HEADER_HEIGHT = 30
+local MAX_BODY_HEIGHT = 520
+local ROW_PAD_X = 10
+local ROW_GAP = 4
+local OBJ_INDENT = 16
+local DEFAULT_FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+
+local PALETTE = {
+  open = {
+    headerBg = { 0.13, 0.11, 0.08 },
+    border = { 0.84, 0.68, 0.32, 0.42 },
+    divider = { 0.84, 0.68, 0.32, 0.48 },
+    title = { 1.00, 0.82, 0.35 },
+    pillBg = { 1.00, 0.82, 0.35, 0.18 },
+  },
+  dungeon = {
+    headerBg = { 0.09, 0.14, 0.21 },
+    border = { 0.42, 0.66, 0.91, 0.48 },
+    divider = { 0.42, 0.66, 0.91, 0.52 },
+    title = { 0.55, 0.77, 1.00 },
+    pillBg = { 0.42, 0.66, 0.91, 0.22 },
+  },
+  bodyBg = { 0.04, 0.05, 0.07 },
+  questTitle = { 1.00, 0.82, 0.00 },
+  questPinned = { 0.96, 0.82, 0.48 },
+  questComplete = { 0.34, 0.88, 0.45 },
+  questFailed = { 1.00, 0.35, 0.35 },
+  objNormal = { 0.95, 0.96, 0.97 },
+  objDone = { 0.50, 0.89, 0.58 },
+  muted = { 0.55, 0.59, 0.65 },
+  originText = { 0.78, 0.82, 0.88 },
+}
+
+local rootFrame, headerFrame, headerBgTex, headerDividerTex
+local headerTitleFS, countBgTex, countFS, collapseFS
+local scrollFrame, contentFrame, emptyFS, pinnedDividerFrame
+local rowPool = {}
+local objPool = {}
+local lastData = nil
+
+local function setFont(fs, size, flags)
+  fs:SetFont(DEFAULT_FONT, size, flags or "")
+  fs:SetShadowOffset(1, -1)
+  fs:SetShadowColor(0, 0, 0, 0.95)
+end
+
+local function getObjectiveFS(index)
+  local fs = objPool[index]
+  if not fs then
+    fs = contentFrame:CreateFontString(nil, "OVERLAY")
+    fs:SetJustifyH("LEFT")
+    fs:SetWordWrap(true)
+    objPool[index] = fs
+  end
+  return fs
+end
+
+local function getQuestRow(index)
+  local row = rowPool[index]
+  if not row then
+    row = CreateFrame("Button", nil, contentFrame)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+    local hl = row:CreateTexture(nil, "BACKGROUND")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1.0, 0.82, 0.35, 0.11)
+    hl:Hide()
+    row.highlight = hl
+
+    local completeBar = row:CreateTexture(nil, "ARTWORK")
+    completeBar:SetWidth(2.5)
+    completeBar:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -2)
+    completeBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2, 2)
+    completeBar:SetColorTexture(0.32, 0.85, 0.42, 1.0)
+    completeBar:Hide()
+    row.completeBar = completeBar
+
+    local titleFS = row:CreateFontString(nil, "OVERLAY")
+    titleFS:SetJustifyH("LEFT")
+    titleFS:SetWordWrap(true)
+    row.titleFS = titleFS
+
+    local badgeBg = row:CreateTexture(nil, "ARTWORK")
+    badgeBg:Hide()
+    row.badgeBg = badgeBg
+
+    local badgeFS = row:CreateFontString(nil, "OVERLAY")
+    badgeFS:SetJustifyH("CENTER")
+    badgeFS:Hide()
+    row.badgeFS = badgeFS
+
+    row:SetScript("OnEnter", function(self)
+      self.highlight:Show()
+    end)
+    row:SetScript("OnLeave", function(self)
+      self.highlight:Hide()
+    end)
+    row:SetScript("OnClick", function(self, button)
+      local q = self.questData
+      if not q then
+        return
+      end
+      if button == "RightButton" then
+        ns.Actions.OpenQuestContextMenu(self, q)
+      elseif IsShiftKeyDown and IsShiftKeyDown() then
+        ns.Actions.LinkQuestInChat(q)
+      else
+        ns.Actions.OpenQuestInLog(q.questID)
+      end
+    end)
+
+    rowPool[index] = row
+  end
+  return row
+end
+
+function Tracker.ApplyBlizzardTrackerState()
+  ns.Actions.ApplyBlizzardTrackerState()
+end
+
+function Tracker.UpdateItemCooldowns()
+  ns.Actions.UpdateItemCooldowns()
+end
+
+function Tracker.OnCombatEnd()
+  local needBlizz, needItems = ns.Actions.HasPendingCombatWork()
+  if needBlizz then
+    ns.Actions.ApplyBlizzardTrackerState()
+  end
+  if needItems and lastData then
+    Tracker.Render(lastData)
+  end
+end
+
+function Tracker.ApplyPosition()
+  if not (rootFrame and ns.db) then
+    return
+  end
+  rootFrame:ClearAllPoints()
+  local pos = ns.db.position
+  if type(pos) == "table" and pos.point and type(pos.x) == "number" and type(pos.y) == "number" then
+    rootFrame:SetPoint(pos.point, UIParent, pos.relPoint or pos.point, pos.x, pos.y)
+  else
+    rootFrame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -60, -210)
+  end
+end
+
+function Tracker.EnsureFrame()
+  if rootFrame then
+    return rootFrame
+  end
+
+  rootFrame = CreateFrame("Frame", "LizQuestTrackerFrame", UIParent)
+  rootFrame:SetFrameStrata("LOW")
+  rootFrame:SetClampedToScreen(true)
+  rootFrame:SetMovable(true)
+  rootFrame:SetSize(264, 120)
+
+  local bodyBg = rootFrame:CreateTexture(nil, "BACKGROUND")
+  bodyBg:SetAllPoints()
+  rootFrame.bodyBg = bodyBg
+  rootFrame.border = ns.Actions.MakeBorder(rootFrame)
+
+  headerFrame = CreateFrame("Frame", nil, rootFrame)
+  headerFrame:SetHeight(HEADER_HEIGHT)
+  headerFrame:SetPoint("TOPLEFT", rootFrame, "TOPLEFT", 0, 0)
+  headerFrame:SetPoint("TOPRIGHT", rootFrame, "TOPRIGHT", 0, 0)
+  headerFrame:EnableMouse(true)
+  headerFrame:RegisterForDrag("LeftButton")
+  headerFrame:SetScript("OnDragStart", function()
+    if ns.db and not ns.db.locked then
+      rootFrame:StartMoving()
+    end
+  end)
+  headerFrame:SetScript("OnDragStop", function()
+    rootFrame:StopMovingOrSizing()
+    if ns.db and rootFrame.GetPoint then
+      local point, _, relPoint, x, y = rootFrame:GetPoint(1)
+      if point and type(x) == "number" and type(y) == "number" then
+        ns.db.position = { point = point, relPoint = relPoint or point, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+      end
+    end
+  end)
+
+  headerBgTex = headerFrame:CreateTexture(nil, "BACKGROUND")
+  headerBgTex:SetAllPoints()
+
+  headerDividerTex = headerFrame:CreateTexture(nil, "ARTWORK")
+  headerDividerTex:SetHeight(1)
+  headerDividerTex:SetPoint("BOTTOMLEFT", headerFrame, "BOTTOMLEFT", 0, 0)
+  headerDividerTex:SetPoint("BOTTOMRIGHT", headerFrame, "BOTTOMRIGHT", 0, 0)
+
+  headerTitleFS = headerFrame:CreateFontString(nil, "OVERLAY")
+  headerTitleFS:SetPoint("LEFT", headerFrame, "LEFT", 10, 0)
+  headerTitleFS:SetJustifyH("LEFT")
+
+  countBgTex = headerFrame:CreateTexture(nil, "ARTWORK")
+  countBgTex:SetSize(22, 16)
+  countBgTex:SetPoint("LEFT", headerTitleFS, "RIGHT", 6, 0)
+
+  countFS = headerFrame:CreateFontString(nil, "OVERLAY")
+  countFS:SetPoint("CENTER", countBgTex, "CENTER", 0, 0)
+  setFont(countFS, 10, "")
+
+  local collapseBtn = CreateFrame("Button", nil, headerFrame)
+  collapseBtn:SetSize(18, 18)
+  collapseBtn:SetPoint("RIGHT", headerFrame, "RIGHT", -6, 0)
+  local cBg = collapseBtn:CreateTexture(nil, "BACKGROUND")
+  cBg:SetAllPoints()
+  cBg:SetColorTexture(1, 1, 1, 0.09)
+  collapseFS = collapseBtn:CreateFontString(nil, "OVERLAY")
+  collapseFS:SetPoint("CENTER", collapseBtn, "CENTER", 0, 0)
+  setFont(collapseFS, 13, "")
+  collapseBtn:SetScript("OnClick", function()
+    if ns.db then
+      ns.db.collapsed = not ns.db.collapsed
+      Tracker.Render(lastData)
+    end
+  end)
+  collapseBtn:SetScript("OnEnter", function(self)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText((ns.db and ns.db.collapsed) and ns.L.TIP_EXPAND or ns.L.TIP_COLLAPSE)
+      GameTooltip:Show()
+    end
+  end)
+  collapseBtn:SetScript("OnLeave", function()
+    if GameTooltip then
+      GameTooltip:Hide()
+    end
+  end)
+
+  local optionsBtn = CreateFrame("Button", nil, headerFrame)
+  optionsBtn:SetSize(18, 18)
+  optionsBtn:SetPoint("RIGHT", collapseBtn, "LEFT", -4, 0)
+  local oBg = optionsBtn:CreateTexture(nil, "BACKGROUND")
+  oBg:SetAllPoints()
+  oBg:SetColorTexture(1, 1, 1, 0.06)
+  local oFS = optionsBtn:CreateFontString(nil, "OVERLAY")
+  oFS:SetPoint("CENTER", optionsBtn, "CENTER", 0, 0)
+  setFont(oFS, 11, "")
+  oFS:SetText("=")
+  oFS:SetTextColor(0.84, 0.68, 0.32, 1)
+  optionsBtn:SetScript("OnClick", function()
+    if ns.OpenOptions then
+      ns.OpenOptions()
+    end
+  end)
+  optionsBtn:SetScript("OnEnter", function(self)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText(ns.L.TIP_OPTIONS)
+      GameTooltip:Show()
+    end
+  end)
+  optionsBtn:SetScript("OnLeave", function()
+    if GameTooltip then
+      GameTooltip:Hide()
+    end
+  end)
+
+  scrollFrame = CreateFrame("ScrollFrame", nil, rootFrame)
+  scrollFrame:SetPoint("TOPLEFT", headerFrame, "BOTTOMLEFT", 0, -2)
+  scrollFrame:SetPoint("BOTTOMRIGHT", rootFrame, "BOTTOMRIGHT", 0, 4)
+  scrollFrame:EnableMouseWheel(true)
+  scrollFrame:SetScript("OnMouseWheel", function(self, delta)
+    if not (self.GetVerticalScroll and self.SetVerticalScroll and self.GetVerticalScrollRange) then
+      return
+    end
+    local current = self:GetVerticalScroll() or 0
+    local maxScroll = self:GetVerticalScrollRange() or 0
+    self:SetVerticalScroll(math.max(0, math.min(maxScroll, current - delta * 24)))
+  end)
+
+  contentFrame = CreateFrame("Frame", nil, scrollFrame)
+  contentFrame:SetSize(264, 1)
+  if scrollFrame.SetScrollChild then
+    scrollFrame:SetScrollChild(contentFrame)
+  end
+
+  emptyFS = contentFrame:CreateFontString(nil, "OVERLAY")
+  emptyFS:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", ROW_PAD_X, -8)
+  emptyFS:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -ROW_PAD_X, -8)
+  emptyFS:SetJustifyH("LEFT")
+  emptyFS:SetWordWrap(true)
+  emptyFS:Hide()
+
+  pinnedDividerFrame = CreateFrame("Frame", nil, contentFrame)
+  pinnedDividerFrame:SetHeight(16)
+  local pLeft = pinnedDividerFrame:CreateTexture(nil, "ARTWORK")
+  pLeft:SetHeight(1)
+  pLeft:SetColorTexture(1.0, 0.82, 0.35, 0.25)
+  pLeft:SetPoint("LEFT", pinnedDividerFrame, "LEFT", 10, 0)
+  local pLabel = pinnedDividerFrame:CreateFontString(nil, "OVERLAY")
+  pLabel:SetPoint("CENTER", pinnedDividerFrame, "CENTER", 0, 0)
+  setFont(pLabel, 9, "")
+  pLabel:SetText(ns.L.PINNED_DIVIDER)
+  pLabel:SetTextColor(0.78, 0.66, 0.37, 1)
+  pLeft:SetPoint("RIGHT", pLabel, "LEFT", -6, 0)
+  local pRight = pinnedDividerFrame:CreateTexture(nil, "ARTWORK")
+  pRight:SetHeight(1)
+  pRight:SetColorTexture(1.0, 0.82, 0.35, 0.25)
+  pRight:SetPoint("LEFT", pLabel, "RIGHT", 6, 0)
+  pRight:SetPoint("RIGHT", pinnedDividerFrame, "RIGHT", -10, 0)
+  pinnedDividerFrame:Hide()
+
+  ns.Actions.EnsureSecureItemPool(rootFrame)
+  Tracker.ApplyPosition()
+  return rootFrame
+end
+
+local function renderQuestGroup(quests, yOffset, width, fontSize, isTransparent, state)
+  local titleSize = fontSize + 1
+  local lineHeight = math.floor(fontSize * 1.42 + 0.5)
+  local titleHeight = math.floor(titleSize * 1.42 + 0.5)
+
+  for _, quest in ipairs(quests) do
+    state.rowIdx = state.rowIdx + 1
+    local row = getQuestRow(state.rowIdx)
+    row.questData = quest
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", 0, -yOffset)
+    row:SetWidth(width)
+
+    local badgeW = 0
+    if quest.isComplete then
+      row.completeBar:Show()
+      row.badgeBg:Show()
+      row.badgeBg:SetSize(16, 16)
+      row.badgeBg:ClearAllPoints()
+      row.badgeBg:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -2)
+      row.badgeBg:SetColorTexture(1.0, 0.82, 0.35, 0.24)
+      row.badgeFS:Show()
+      setFont(row.badgeFS, math.max(10, fontSize - 1), "")
+      row.badgeFS:ClearAllPoints()
+      row.badgeFS:SetPoint("CENTER", row.badgeBg, "CENTER", 0, 0)
+      row.badgeFS:SetText("?")
+      row.badgeFS:SetTextColor(1.0, 0.82, 0.35, 1)
+      badgeW = 24
+    else
+      row.completeBar:Hide()
+      if ns.db and ns.db.showOriginTags and quest.originTag then
+        setFont(row.badgeFS, math.max(9, fontSize - 2), "")
+        row.badgeFS:SetText(quest.originTag)
+        local textW = (row.badgeFS.GetStringWidth and row.badgeFS:GetStringWidth()) or (#quest.originTag * 6)
+        local pillW = math.max(26, math.floor(textW + 10))
+        row.badgeBg:Show()
+        row.badgeBg:SetSize(pillW, 15)
+        row.badgeBg:ClearAllPoints()
+        row.badgeBg:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -2)
+        row.badgeBg:SetColorTexture(isTransparent and 0 or 1, isTransparent and 0 or 1, isTransparent and 0 or 1, isTransparent and 0.45 or 0.10)
+        row.badgeFS:Show()
+        row.badgeFS:ClearAllPoints()
+        row.badgeFS:SetPoint("CENTER", row.badgeBg, "CENTER", 0, 0)
+        row.badgeFS:SetTextColor(PALETTE.originText[1], PALETTE.originText[2], PALETTE.originText[3], 1)
+        badgeW = pillW + 8
+      else
+        row.badgeBg:Hide()
+        row.badgeFS:Hide()
+      end
+    end
+
+    local titlePrefix = quest.isPinned and "* " or ""
+    setFont(row.titleFS, titleSize, "")
+    row.titleFS:ClearAllPoints()
+    row.titleFS:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X, -2)
+    row.titleFS:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(ROW_PAD_X + badgeW), -2)
+    row.titleFS:SetText(titlePrefix .. (quest.title or ""))
+
+    local tc = PALETTE.questTitle
+    if quest.isFailed then
+      tc = PALETTE.questFailed
+    elseif quest.isComplete then
+      tc = PALETTE.questComplete
+    elseif quest.isPinned then
+      tc = PALETTE.questPinned
+    end
+    row.titleFS:SetTextColor(tc[1], tc[2], tc[3], 1)
+
+    local measuredTitleH = (row.titleFS.GetStringHeight and row.titleFS:GetStringHeight()) or 0
+    local innerY = math.max(titleHeight, measuredTitleH) + 3
+
+    local lines = quest.isComplete and { { text = ns.L.READY_TO_TURN_IN, finished = true } } or quest.objectives
+    for _, obj in ipairs(lines) do
+      state.objIdx = state.objIdx + 1
+      local ofs = getObjectiveFS(state.objIdx)
+      setFont(ofs, fontSize, "")
+      ofs:ClearAllPoints()
+      ofs:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X + OBJ_INDENT, -innerY)
+      ofs:SetPoint("TOPRIGHT", row, "TOPRIGHT", -ROW_PAD_X, -innerY)
+      if obj.finished then
+        ofs:SetText("+ " .. obj.text)
+        ofs:SetTextColor(PALETTE.objDone[1], PALETTE.objDone[2], PALETTE.objDone[3], 1)
+      else
+        ofs:SetText("- " .. obj.text)
+        ofs:SetTextColor(PALETTE.objNormal[1], PALETTE.objNormal[2], PALETTE.objNormal[3], 1)
+      end
+      ofs:Show()
+      local oh = (ofs.GetStringHeight and ofs:GetStringHeight()) or 0
+      innerY = innerY + math.max(lineHeight, oh) + 1
+    end
+
+    local rowH = innerY + 4
+    row:SetHeight(rowH)
+    row:Show()
+
+    if quest.specialItem and #state.itemBindings < ns.Actions.MAX_SECURE_ITEMS then
+      state.itemBindings[#state.itemBindings + 1] = { row = row, item = quest.specialItem }
+    end
+
+    yOffset = yOffset + rowH + ROW_GAP
+  end
+
+  return yOffset
+end
+
+function Tracker.Render(data)
+  lastData = data
+  if not ns.db then
+    return
+  end
+  local frame = Tracker.EnsureFrame()
+  local db = ns.db
+
+  if not data then
+    frame:Hide()
+    return
+  end
+
+  local totalCount = #data.activeQuests + #data.pinnedQuests
+  if db.autoHideEmpty and totalCount == 0 then
+    frame:Hide()
+    ns.Actions.UpdateSecureItemButtons(frame, {})
+    return
+  end
+
+  frame:Show()
+
+  local width = db.width or 264
+  local fontSize = db.fontSize or 12
+  local opacity = db.bgOpacity or 0.55
+  local isTransparent = opacity <= 0.01
+  local theme = data.location.isDungeon and PALETTE.dungeon or PALETTE.open
+
+  frame:SetWidth(width)
+  contentFrame:SetWidth(width)
+
+  if isTransparent then
+    frame.bodyBg:SetColorTexture(0, 0, 0, 0)
+    frame.border:SetColor(0, 0, 0, 0)
+    headerBgTex:SetColorTexture(0, 0, 0, 0)
+    headerDividerTex:SetColorTexture(theme.title[1], theme.title[2], theme.title[3], 0.55)
+  else
+    frame.bodyBg:SetColorTexture(PALETTE.bodyBg[1], PALETTE.bodyBg[2], PALETTE.bodyBg[3], opacity)
+    frame.border:SetColor(theme.border[1], theme.border[2], theme.border[3], theme.border[4])
+    headerBgTex:SetColorTexture(theme.headerBg[1], theme.headerBg[2], theme.headerBg[3], math.min(0.94, opacity + 0.30))
+    headerDividerTex:SetColorTexture(theme.divider[1], theme.divider[2], theme.divider[3], theme.divider[4])
+  end
+
+  setFont(headerTitleFS, fontSize + 1, "")
+  headerTitleFS:SetText(data.location.displayName or ns.L.UNKNOWN_ZONE)
+  headerTitleFS:SetTextColor(theme.title[1], theme.title[2], theme.title[3], 1)
+
+  countBgTex:SetColorTexture(theme.pillBg[1], theme.pillBg[2], theme.pillBg[3], theme.pillBg[4])
+  countFS:SetText(tostring(totalCount))
+  countFS:SetTextColor(theme.title[1], theme.title[2], theme.title[3], 1)
+  collapseFS:SetText(db.collapsed and "+" or "-")
+
+  if db.collapsed then
+    scrollFrame:Hide()
+    frame:SetHeight(HEADER_HEIGHT)
+    ns.Actions.UpdateSecureItemButtons(frame, {})
+    return
+  end
+
+  scrollFrame:Show()
+
+  local state = { rowIdx = 0, objIdx = 0, itemBindings = {} }
+  local yOffset = 6
+
+  if totalCount == 0 then
+    pinnedDividerFrame:Hide()
+    setFont(emptyFS, math.max(10, fontSize - 1), "")
+    emptyFS:SetText(string.format(ns.L.NO_ACTIVE_QUESTS, data.location.displayName or ns.L.UNKNOWN_ZONE))
+    emptyFS:SetTextColor(PALETTE.muted[1], PALETTE.muted[2], PALETTE.muted[3], 1)
+    emptyFS:Show()
+    yOffset = 30
+  else
+    emptyFS:Hide()
+    yOffset = renderQuestGroup(data.activeQuests, yOffset, width, fontSize, isTransparent, state)
+    if #data.pinnedQuests > 0 then
+      pinnedDividerFrame:ClearAllPoints()
+      pinnedDividerFrame:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", 0, -yOffset)
+      pinnedDividerFrame:SetWidth(width)
+      pinnedDividerFrame:Show()
+      yOffset = renderQuestGroup(data.pinnedQuests, yOffset + 18, width, fontSize, isTransparent, state)
+    else
+      pinnedDividerFrame:Hide()
+    end
+  end
+
+  for i = state.rowIdx + 1, #rowPool do
+    rowPool[i]:Hide()
+    rowPool[i].questData = nil
+  end
+  for i = state.objIdx + 1, #objPool do
+    objPool[i]:Hide()
+  end
+
+  local bodyH = math.max(26, yOffset + 4)
+  contentFrame:SetHeight(bodyH)
+  frame:SetHeight(HEADER_HEIGHT + math.min(MAX_BODY_HEIGHT, bodyH) + 4)
+  ns.Actions.UpdateSecureItemButtons(frame, state.itemBindings)
+end
+
+Tracker.PALETTE = PALETTE
+ns.Tracker = Tracker

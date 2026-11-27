@@ -5,6 +5,7 @@ Standalone addons for **World of Warcraft: Forever** (`1.60.1`, Interface `16001
 ## Addons
 
 - **`BreathAlert`** — Flashes a giant red countdown banner with a submarine klaxon when underwater breath drops below 10 seconds, and flashes an orange banner with a voice warning when a water breathing buff (Water Breathing, Unending Breath, or elixirs) has 10 seconds left. Options live under **Options > AddOns > BreathAlert**; `/ba test` previews low breath and `/ba testbuff` previews the expiring buff warning.
+- **`LizQuest`** — Replaces Blizzard's default quest tracker with a movable, collapsible overlay that shows only quests active in your current zone or dungeon (including cross-zone objectives and Vanilla dungeon quests) and untracks the rest in your Quest Log. Right-click quests to pin across zones, super-track, share, or abandon; options live under **Options > AddOns > LizQuest** (`/lq`).
 
 ## Installing an addon
 

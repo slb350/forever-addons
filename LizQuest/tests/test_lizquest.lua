@@ -1,0 +1,322 @@
+-- Unit tests for LizQuest.
+
+local function seedWestfallQuestLog()
+  mock.questLog = {
+    { isHeader = true, title = "Westfall" },
+    { isHeader = false, questLogIndex = 2, questID = 22, title = "Goretusk Liver Pie", level = 12 },
+    { isHeader = false, questLogIndex = 3, questID = 102, title = "Patrolling Westfall", level = 13 },
+    { isHeader = false, questLogIndex = 4, questID = 166, title = "The Defias Brotherhood", level = 22 },
+    { isHeader = true, title = "Elwynn Forest" },
+    { isHeader = false, questLogIndex = 6, questID = 12, title = "The People's Militia", level = 12 },
+    { isHeader = false, questLogIndex = 7, questID = 85, title = "Lost Necklace", level = 6 },
+    { isHeader = true, title = "Stormwind City" },
+    { isHeader = false, questLogIndex = 9, questID = 167, title = "Oh Brother. . .", level = 20 },
+    { isHeader = true, title = "The Deadmines" },
+    { isHeader = false, questLogIndex = 11, questID = 2040, title = "Underground Assault", level = 20 },
+  }
+  for _, q in ipairs(mock.questLog) do
+    if not q.isHeader then
+      mock.onQuest[q.questID] = true
+      mock.titles[q.questID] = q.title
+    end
+  end
+  mock.objectives[22] = {
+    { text = "Goretusk Liver: 5/8", finished = false },
+    { text = "Salma Saldean's Spice: 1/1", finished = true },
+  }
+  mock.objectives[12] = {
+    { text = "Defias Trapper slain: 9/15", finished = false },
+  }
+  mock.objectives[166] = {
+    { text = "Head of VanCleef: 0/1", finished = false },
+  }
+  mock.objectives[167] = {
+    { text = "Wilder Thistlenettle's Badge: 0/1", finished = false },
+  }
+  mock.objectives[2040] = {
+    { text = "Gnoam Sprecklesprocket's Tool: 0/1", finished = false },
+  }
+  mock.completed[102] = true
+  -- Quest 12 is under Elwynn Forest header, but has an active POI in Westfall (1436)
+  mock.mapPOIs[1436] = {
+    { questID = 22, mapID = 1436 },
+    { questID = 12, mapID = 1436 },
+  }
+end
+
+test("open world matches in-zone header and cross-zone POIs only", function()
+  local ns = freshAddon(seedWestfallQuestLog)
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+
+  eq(data.location.displayName, "Westfall", "zone display name")
+  falsy(data.location.isDungeon, "not dungeon")
+  eq(#data.activeQuests, 4, "3 Westfall header quests + 1 cross-zone POI quest")
+
+  truthy(data.allMatchedIDs[22], "Westfall quest 22 matched")
+  truthy(data.allMatchedIDs[102], "Westfall quest 102 matched")
+  truthy(data.allMatchedIDs[166], "Westfall quest 166 matched")
+  truthy(data.allMatchedIDs[12], "Elwynn quest with Westfall POI matched")
+  falsy(data.allMatchedIDs[85], "Elwynn quest without Westfall POI excluded")
+  falsy(data.allMatchedIDs[167], "Stormwind quest excluded in Westfall")
+  falsy(data.allMatchedIDs[2040], "Deadmines quest excluded in Westfall")
+
+  -- Cross-zone quest carries shortened origin tag
+  local q12 = nil
+  for _, q in ipairs(data.activeQuests) do
+    if q.questID == 12 then
+      q12 = q
+    end
+  end
+  truthy(q12, "found quest 12")
+  eq(q12.originTag, "Elwynn", "shortened origin tag")
+  eq(q12.matchReason, "map_poi", "matched via map POI")
+end)
+
+test("micro-map cave falls back to parent zone map and quests", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    mock.playerMapID = 9001 -- Jangolode Mine (Micro map inside Westfall 1436)
+    mock.realZoneText = "Westfall"
+  end)
+
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+  eq(data.location.displayName, "Westfall", "uses parent zone display name")
+  truthy(data.allMatchedIDs[22], "Westfall quest stays active inside cave")
+  truthy(data.allMatchedIDs[12], "cross-zone Westfall POI stays active inside cave")
+end)
+
+test("dungeon matches header quests and cross-zone Vanilla dungeon table quests", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    mock.inInstance = true
+    mock.instanceType = "party"
+    mock.instanceID = 36
+    mock.instanceName = "The Deadmines"
+    mock.realZoneText = "The Deadmines"
+    mock.playerMapID = nil -- Forever has no dungeon maps!
+  end)
+
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+  truthy(data.location.isDungeon, "detected dungeon")
+  eq(data.location.displayName, "The Deadmines", "dungeon name")
+  eq(#data.activeQuests, 3, "Underground Assault + Defias Brotherhood + Oh Brother")
+
+  truthy(data.allMatchedIDs[2040], "Deadmines header quest matched")
+  truthy(data.allMatchedIDs[166], "Westfall cross-zone dungeon quest matched via table")
+  truthy(data.allMatchedIDs[167], "Stormwind cross-zone dungeon quest matched via table")
+  falsy(data.allMatchedIDs[22], "regular Westfall quest excluded inside Deadmines")
+  falsy(data.allMatchedIDs[85], "Elwynn quest excluded inside Deadmines")
+
+  local origins = {}
+  for _, q in ipairs(data.activeQuests) do
+    origins[q.questID] = q.originTag
+  end
+  eq(origins[2040], nil, "native Deadmines quest has no origin tag")
+  eq(origins[166], "Westfall", "Defias Brotherhood shows Westfall origin")
+  eq(origins[167], "Stormwind", "Oh Brother shows Stormwind origin")
+end)
+
+test("collapsed quest log header quest still matches via map POI", function()
+  local ns = freshAddon(function()
+    -- Only Westfall is expanded in quest log; quest 777 is under a collapsed header
+    mock.questLog = {
+      { isHeader = true, title = "Westfall" },
+      { isHeader = false, questLogIndex = 2, questID = 22, title = "Goretusk Liver Pie", level = 12 },
+    }
+    mock.onQuest[22] = true
+    mock.onQuest[777] = true
+    mock.titles[777] = "Hidden Breadcrumb"
+    mock.mapPOIs[1436] = { { questID = 777, mapID = 1436 } }
+  end)
+
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+  truthy(data.allMatchedIDs[777], "collapsed-header quest found via GetQuestsOnMap")
+end)
+
+test("syncs quest watches to untrack out-of-zone quests without infinite recursion", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    -- Pre-watch an out-of-zone quest (85) and an in-zone quest (22)
+    mock.setWatched({ 85, 22 })
+  end)
+
+  falsy(mock.watchedSet[85], "out-of-zone quest 85 untracked")
+  truthy(mock.watchedSet[22], "in-zone quest 22 tracked")
+  truthy(mock.watchedSet[12], "cross-zone POI quest 12 tracked")
+  truthy(mock.watchedSet[102], "in-zone complete quest 102 tracked")
+
+  -- Move into Deadmines: Westfall normal quests should untrack, Deadmines quests track
+  mock.inInstance = true
+  mock.instanceType = "party"
+  mock.instanceID = 36
+  mock.instanceName = "The Deadmines"
+  mock.realZoneText = "The Deadmines"
+  mock.playerMapID = nil
+  mock.fireEvent("ZONE_CHANGED_NEW_AREA")
+  mock.flushTimers()
+
+  falsy(mock.watchedSet[22], "Westfall quest 22 untracked inside Deadmines")
+  falsy(mock.watchedSet[12], "Elwynn/Westfall quest 12 untracked inside Deadmines")
+  truthy(mock.watchedSet[166], "Deadmines cross-zone quest 166 tracked")
+  truthy(mock.watchedSet[167], "Deadmines cross-zone quest 167 tracked")
+  truthy(mock.watchedSet[2040], "Deadmines quest 2040 tracked")
+  truthy(ns.db ~= nil, "db still valid")
+end)
+
+test("manual pinning keeps out-of-zone quest visible and tracked until unpinned or turned in", function()
+  local ns = freshAddon(seedWestfallQuestLog)
+
+  ns.TogglePinQuest(85)
+  truthy(ns.db.pinnedQuests[85], "quest 85 pinned")
+  truthy(mock.watchedSet[85], "pinned quest 85 stays watched")
+
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+  eq(#data.pinnedQuests, 1, "one out-of-zone pinned quest")
+  eq(data.pinnedQuests[1].questID, 85, "quest 85 in pinned section")
+  eq(data.pinnedQuests[1].originTag, "Elwynn", "pinned quest shows origin")
+
+  -- Turning in quest 85 automatically clears the pin
+  mock.onQuest[85] = false
+  mock.fireEvent("QUEST_TURNED_IN", 85)
+  mock.flushTimers()
+  falsy(ns.db.pinnedQuests[85], "pin cleared on turn-in")
+end)
+
+test("replaces default Blizzard ObjectiveTrackerFrame and respects combat lockdown", function()
+  local ns = freshAddon(seedWestfallQuestLog)
+
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden on load")
+
+  -- If Blizzard tries to re-show it out of combat, hook re-hides it
+  _G.ObjectiveTrackerFrame:Show()
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "hook re-hides Blizzard tracker out of combat")
+
+  -- During combat, re-showing sets alpha 0 and defers Hide until PLAYER_REGEN_ENABLED
+  mock.inCombat = true
+  _G.ObjectiveTrackerFrame:Show()
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha zeroed during combat")
+
+  mock.inCombat = false
+  mock.fireEvent("PLAYER_REGEN_ENABLED")
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden after combat ends")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "alpha restored cleanly")
+
+  -- Turning off replaceDefault restores Blizzard tracker
+  ns.db.replaceDefault = false
+  ns.Tracker.ApplyBlizzardTrackerState()
+  truthy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker restored when disabled")
+end)
+
+test("usable quest item button binds secure attributes out of combat and defers in combat", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    mock.specialItems[2] = {
+      link = "|cff0070dd|Hitem:4942|h[Goretusk Spice]|h|r",
+      icon = 134000,
+      charges = 1,
+      showWhenComplete = false,
+    }
+  end)
+
+  local itemBtn = mock.namedFrames["LizQuestItemButton1"]
+  truthy(itemBtn, "secure item button created")
+  truthy(itemBtn:IsShown(), "item button shown for quest 22")
+  eq(itemBtn:GetAttribute("type"), "item", "type attribute is item")
+  eq(itemBtn:GetAttribute("item"), "|cff0070dd|Hitem:4942|h[Goretusk Spice]|h|r", "item attribute set")
+
+  -- Refresh during combat must not throw on SecureActionButtonTemplate:SetAttribute
+  mock.inCombat = true
+  mock.specialItems[2] = nil
+  ns.RefreshNow()
+  truthy(itemBtn:IsShown(), "secure button untouched during combat")
+
+  -- Leaving combat flushes the deferred secure update
+  mock.inCombat = false
+  mock.fireEvent("PLAYER_REGEN_ENABLED")
+  falsy(itemBtn:IsShown(), "secure button hidden once combat ends")
+end)
+
+test("empty zone auto-hide and collapsed header states", function()
+  local ns = freshAddon(function()
+    mock.questLog = {}
+    mock.playerMapID = 1455
+    mock.realZoneText = "Ironforge"
+  end)
+
+  local frame = mock.namedFrames["LizQuestTrackerFrame"]
+  truthy(frame:IsShown(), "visible when autoHideEmpty is false")
+
+  ns.db.autoHideEmpty = true
+  ns.RefreshNow()
+  falsy(frame:IsShown(), "hidden when autoHideEmpty is true and zone has 0 quests")
+
+  -- Collapsed state via slash command
+  ns.db.autoHideEmpty = false
+  ns.RefreshNow()
+  truthy(frame:IsShown(), "shown again")
+  _G.SlashCmdList.LIZQUEST("toggle")
+  truthy(ns.db.collapsed, "collapsed toggled via /lq toggle")
+  eq(frame:GetHeight(), 30, "collapsed frame shrinks to header height")
+end)
+
+test("quest click actions: left opens log, shift links chat, right opens context menu", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    mock.inGroup = true
+    mock.pushable[22] = true
+  end)
+
+  -- Find first quest row button (has questData set)
+  local row = nil
+  for _, f in ipairs(mock.frames) do
+    if f.questData and f.questData.questID == 22 then
+      row = f
+      break
+    end
+  end
+  truthy(row, "rendered quest 22 row")
+
+  -- Left click -> Open Quest Log
+  row.scripts.OnClick(row, "LeftButton")
+  eq(mock.openedQuestLogIDs[1], 22, "left-click opens Quest Log to quest 22")
+
+  -- Shift + Left click -> Link in chat
+  mock.shiftDown = true
+  row.scripts.OnClick(row, "LeftButton")
+  mock.shiftDown = false
+  eq(#mock.chatLinks, 1, "shift-click links quest in chat")
+
+  -- Right click -> MenuUtil context menu
+  row.scripts.OnClick(row, "RightButton")
+  truthy(mock.lastMenu and #mock.lastMenu >= 5, "context menu populated")
+
+  -- Trigger "Pin Across Zones" button from menu
+  local pinBtn = nil
+  for _, item in ipairs(mock.lastMenu) do
+    if item.kind == "button" and item.text == ns.L.MENU_PIN then
+      pinBtn = item
+    end
+  end
+  truthy(pinBtn, "Pin button present in menu")
+  pinBtn.fn()
+  truthy(ns.db.pinnedQuests[22], "menu Pin action pinned quest 22")
+end)
+
+test("options registration and SavedVariables clamping", function()
+  local ns = freshAddon(function()
+    _G.LizQuestDB = {
+      bgOpacity = 99,
+      fontSize = 2,
+      width = 9999,
+      replaceDefault = "bad",
+    }
+  end)
+
+  eq(ns.db.bgOpacity, 1.0, "bgOpacity clamped to 1.0")
+  eq(ns.db.fontSize, 10, "fontSize clamped to 10")
+  eq(ns.db.width, 360, "width clamped to 360")
+  eq(ns.db.replaceDefault, true, "invalid boolean reset to default")
+  eq(#mock.registeredCategories, 1, "Settings category registered")
+  eq(mock.settingsCategories[1].name, "LizQuest", "Settings category named LizQuest")
+  eq(#mock.settingsControls, 9, "6 checkboxes + 3 sliders registered")
+end)

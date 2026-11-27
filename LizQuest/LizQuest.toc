@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: LizQuest
+## Notes: Zone- and dungeon-aware quest tracker overlay that shows only active-area quests and untracks the rest.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: LizQuestDB
+
+Locale.lua
+DungeonData.lua
+Matcher.lua
+Actions.lua
+Tracker.lua
+Options.lua
+Core.lua
