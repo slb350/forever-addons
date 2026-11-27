@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: PvPFlagAlert
-## Notes: Shows giant crossed swords at 80% opacity with a countdown timer whenever your PvP flag is active.
+## Notes: Shows giant crossed swords at 80% opacity with a countdown timer when your PvP flag is active, or without a countdown when targeting a PvP-flagged player or NPC.
 ## Author: Steve
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: PvPFlagAlertDB
 
 Core.lua

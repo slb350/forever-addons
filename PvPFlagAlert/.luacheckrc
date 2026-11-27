@@ -5,6 +5,8 @@ globals = {
   "CreateFrame",
   "UIParent",
   "GetTime",
+  "UnitExists",
+  "UnitIsUnit",
   "UnitIsPVP",
   "UnitIsPVPFreeForAll",
   "IsPVPTimerRunning",

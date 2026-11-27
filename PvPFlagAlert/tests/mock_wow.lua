@@ -7,8 +7,27 @@ _G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 _G.STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 
 function _G.GetTime() return mock.now end
-function _G.UnitIsPVP(unit) return unit == "player" and mock.isPvP or false end
-function _G.UnitIsPVPFreeForAll(unit) return unit == "player" and mock.isFFA or false end
+function _G.UnitExists(unit)
+  if unit == "player" then return true end
+  if unit == "target" then return mock.targetExists end
+  return false
+end
+function _G.UnitIsUnit(a, b)
+  if (a == "target" and b == "player") or (a == "player" and b == "target") then
+    return mock.targetIsSelf
+  end
+  return a == b
+end
+function _G.UnitIsPVP(unit)
+  if unit == "player" then return mock.isPvP end
+  if unit == "target" then return mock.targetExists and mock.targetIsPvP or false end
+  return false
+end
+function _G.UnitIsPVPFreeForAll(unit)
+  if unit == "player" then return mock.isFFA end
+  if unit == "target" then return mock.targetExists and mock.targetIsFFA or false end
+  return false
+end
 function _G.IsPVPTimerRunning() return mock.pvpTimerRunning end
 function _G.GetPVPTimer() return mock.pvpTimerMs end
 function _G.IsInInstance() return mock.inInstance, mock.instanceType end
@@ -27,6 +46,7 @@ local function makeFontString()
   local fs = { text = "" }
   function fs:SetFont(...) self.fontArgs = { ... } end
   function fs:SetPoint(...) self.point = { ... } end
+  function fs:ClearAllPoints() self.point = nil end
   function fs:SetJustifyH(j) self.justifyH = j end
   function fs:SetShadowOffset(x, y) self.shadowOffset = { x, y } end
   function fs:SetShadowColor(r, g, b, a) self.shadowColor = { r, g, b, a } end
@@ -50,10 +70,10 @@ function _G.CreateFrame(frameType, name, parent)
     scale = 1,
   }
   function frame:RegisterEvent(e) self.events[e] = true end
-  function frame:RegisterUnitEvent(e, unit)
+  function frame:RegisterUnitEvent(e, ...)
     self.events[e] = true
     self.unitEvents = self.unitEvents or {}
-    self.unitEvents[e] = unit
+    self.unitEvents[e] = { ... }
   end
   function frame:SetScript(kind, fn) self.scripts[kind] = fn end
   function frame:SetSize(w, h) self.width, self.height = w, h end
@@ -141,6 +161,10 @@ function mock.reset()
   mock.namedFrames = {}
   mock.isPvP = false
   mock.isFFA = false
+  mock.targetExists = false
+  mock.targetIsSelf = false
+  mock.targetIsPvP = false
+  mock.targetIsFFA = false
   mock.pvpTimerRunning = false
   mock.pvpTimerMs = 301000
   mock.inInstance = false

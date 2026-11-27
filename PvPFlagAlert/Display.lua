@@ -96,14 +96,26 @@ function Display.UpdateState(state)
   Display.ApplySettings()
 
   if state.isTest then
+    labelFS:ClearAllPoints()
+    labelFS:SetPoint("BOTTOM", timerFS, "TOP", 0, 6)
     labelFS:SetText("PVP FLAGGED (TEST)")
+  elseif state.isTarget then
+    labelFS:ClearAllPoints()
+    labelFS:SetPoint("CENTER", swordsTex, "CENTER", 0, 0)
+    labelFS:SetText(state.ffa and "TARGET FFA PVP" or "TARGET PVP FLAGGED")
   elseif state.ffa then
+    labelFS:ClearAllPoints()
+    labelFS:SetPoint("BOTTOM", timerFS, "TOP", 0, 6)
     labelFS:SetText("FFA PVP FLAGGED")
   else
+    labelFS:ClearAllPoints()
+    labelFS:SetPoint("BOTTOM", timerFS, "TOP", 0, 6)
     labelFS:SetText("PVP FLAGGED")
   end
 
-  if state.remainingMs ~= nil then
+  if state.isTarget then
+    timerFS:SetText("")
+  elseif state.remainingMs ~= nil then
     timerFS:SetFont(DEFAULT_FONT, 64, "THICKOUTLINE")
     timerFS:SetText(ns.FormatCountdown(state.remainingMs))
     timerFS:SetTextColor(1.0, 0.22, 0.22, 1.0)

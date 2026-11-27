@@ -2,6 +2,7 @@ local addonName, ns = ...
 
 local DEFAULT_DB = {
   enabled = true,
+  warnOnPvPTarget = true,
   opacity = 0.80,
   scale = 1.0,
   hideInPvPInstances = false,
@@ -35,6 +36,9 @@ local function initDB()
   if type(db.enabled) ~= "boolean" then
     db.enabled = DEFAULT_DB.enabled
   end
+  if type(db.warnOnPvPTarget) ~= "boolean" then
+    db.warnOnPvPTarget = DEFAULT_DB.warnOnPvPTarget
+  end
   db.opacity = clampNumber(db.opacity, 0.10, 1.0, DEFAULT_DB.opacity)
   db.scale = clampNumber(db.scale, 0.50, 2.0, DEFAULT_DB.scale)
   if type(db.hideInPvPInstances) ~= "boolean" then
@@ -59,18 +63,18 @@ local function isSuppressedByInstance()
   return inInstance and (instanceType == "pvp" or instanceType == "arena")
 end
 
--- Returns { active = bool, ffa = bool, remainingMs = number|nil, isTest = bool }
+-- Returns { active = bool, ffa = bool, remainingMs = number|nil, isTest = bool, isTarget = bool }
 local function queryPvPState()
   if testEndTime then
     local remaining = (testEndTime - GetTime()) * 1000
     if remaining > 0 then
-      return { active = true, ffa = false, remainingMs = remaining, isTest = true }
+      return { active = true, ffa = false, remainingMs = remaining, isTest = true, isTarget = false }
     end
     testEndTime = nil
   end
 
   if not (ns.db and ns.db.enabled) or isSuppressedByInstance() then
-    return { active = false, ffa = false, remainingMs = nil, isTest = false }
+    return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false }
   end
 
   local rawPvP = UnitIsPVP and UnitIsPVP("player") or false
@@ -100,10 +104,31 @@ local function queryPvPState()
       ffa = isFFA,
       remainingMs = remainingMs,
       isTest = false,
+      isTarget = false,
     }
   end
 
-  return { active = false, ffa = false, remainingMs = nil, isTest = false }
+  if ns.db.warnOnPvPTarget and UnitExists and UnitExists("target") then
+    local rawIsSelf = UnitIsUnit and UnitIsUnit("target", "player") or false
+    local isSelf = (not isSecret(rawIsSelf)) and (rawIsSelf == true or rawIsSelf == 1)
+    if not isSelf then
+      local rawTargetPvP = UnitIsPVP and UnitIsPVP("target") or false
+      local rawTargetFFA = UnitIsPVPFreeForAll and UnitIsPVPFreeForAll("target") or false
+      local targetPvP = (not isSecret(rawTargetPvP)) and (rawTargetPvP == true or rawTargetPvP == 1)
+      local targetFFA = (not isSecret(rawTargetFFA)) and (rawTargetFFA == true or rawTargetFFA == 1)
+      if targetPvP or targetFFA then
+        return {
+          active = true,
+          ffa = targetFFA,
+          remainingMs = nil,
+          isTest = false,
+          isTarget = true,
+        }
+      end
+    end
+  end
+
+  return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false }
 end
 
 local function formatCountdown(remainingMs)
@@ -152,9 +177,10 @@ eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PLAYER_PVP_FLAG_CHANGED")
 eventFrame:RegisterEvent("PVP_TIMER_UPDATE")
+eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 if eventFrame.RegisterUnitEvent then
-  eventFrame:RegisterUnitEvent("UNIT_FACTION", "player")
+  eventFrame:RegisterUnitEvent("UNIT_FACTION", "player", "target")
 else
   eventFrame:RegisterEvent("UNIT_FACTION")
 end
@@ -173,7 +199,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     end
     evaluatePvP()
   elseif event == "UNIT_FACTION" then
-    if arg1 == "player" then
+    if arg1 == "player" or arg1 == "target" then
       evaluatePvP()
     end
   else

@@ -70,6 +70,22 @@ function ns.RegisterOptions()
     "Show giant crossed swords with a countdown timer whenever your PvP flag is active."
   )
 
+  local targetSetting = Settings.RegisterAddOnSetting(
+    category,
+    "PVPFLAGALERT_WARN_PVP_TARGET",
+    "warnOnPvPTarget",
+    db,
+    Settings.VarType.Boolean,
+    "Warn when targeting a PvP-flagged unit",
+    ns.DEFAULT_DB.warnOnPvPTarget
+  )
+  targetSetting:SetValueChangedCallback(onStateChange)
+  Settings.CreateCheckbox(
+    category,
+    targetSetting,
+    "Show crossed swords (with no countdown) when targeting a PvP-flagged player or NPC."
+  )
+
   local hideBGSetting = Settings.RegisterAddOnSetting(
     category,
     "PVPFLAGALERT_HIDE_PVP_INSTANCES",

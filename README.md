@@ -6,7 +6,7 @@ Standalone addons for **World of Warcraft: Forever** (`1.60.1`, Interface `16001
 
 - **`BreathAlert`** — Flashes a giant red countdown banner with a submarine klaxon when underwater breath drops below 10 seconds, and flashes an orange banner with a voice warning when a water breathing buff (Water Breathing, Unending Breath, or elixirs) has 10 seconds left. Options live under **Options > AddOns > BreathAlert**; `/ba test` previews low breath and `/ba testbuff` previews the expiring buff warning.
 - **`LizQuest`** — Replaces Blizzard's default quest tracker with a movable, collapsible overlay that shows only quests active in your current zone or dungeon (including cross-zone objectives, Vanilla dungeon quests, and live countdown timers for timed quests) and untracks the rest in your Quest Log. Right-click quests to pin across zones, super-track, share, or abandon; options live under **Options > AddOns > LizQuest** (`/lq`).
-- **`PvPFlagAlert`** — Displays giant crossed swords at 80% opacity across the screen with a live countdown timer whenever your PvP flag is active (or `ACTIVE` while permanently flagged). Options live under **Options > AddOns > PvPFlagAlert**; `/pvpflag test` (or `/pfa test`) previews the overlay for 15 seconds.
+- **`PvPFlagAlert`** — Displays giant crossed swords at 80% opacity across the screen with a live countdown timer whenever your PvP flag is active (or `ACTIVE` while permanently flagged), and shows the crossed swords without a countdown when targeting a PvP-flagged player or NPC. Options live under **Options > AddOns > PvPFlagAlert**; `/pvpflag test` (or `/pfa test`) previews the overlay for 15 seconds.
 
 ## Installing an addon
 

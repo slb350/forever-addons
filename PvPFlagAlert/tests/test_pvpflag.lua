@@ -109,5 +109,81 @@ test("handles secret values and clamps SavedVariables safely", function()
   eq(ns.db.enabled, true, "enabled reset to default")
   falsy(ns.Display.GetFrame():IsShown(), "secret values treated safely without error")
   eq(#mock.registeredCategories, 1, "Settings category registered")
-  eq(#mock.settingsControls, 4, "2 checkboxes + 2 sliders registered")
+  eq(#mock.settingsControls, 5, "3 checkboxes + 2 sliders registered")
+end)
+
+test("shows crossed swords with no countdown when targeting a PvP-flagged NPC or PC", function()
+  local ns = freshAddon()
+  local frame = ns.Display.GetFrame()
+  falsy(frame:IsShown(), "hidden with no target")
+
+  -- Target a PvP-flagged unit (NPC or player)
+  mock.targetExists = true
+  mock.targetIsPvP = true
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+
+  truthy(frame:IsShown(), "shown when targeting PvP-flagged unit")
+  eq(frame.textures[1].texture, "Interface\\AddOns\\PvPFlagAlert\\Media\\CrossedSwords.tga", "uses same crossed swords texture")
+  local label, timer = ns.Display.GetTexts()
+  eq(label, "TARGET PVP FLAGGED", "target PvP label")
+  eq(timer, "", "no countdown text shown for target")
+
+  -- Target flags FFA while targeted (UNIT_FACTION)
+  mock.targetIsPvP = false
+  mock.targetIsFFA = true
+  mock.fireEvent("UNIT_FACTION", "target")
+  local ffaLabel, ffaTimer = ns.Display.GetTexts()
+  eq(ffaLabel, "TARGET FFA PVP", "target FFA label")
+  eq(ffaTimer, "", "still no countdown for FFA target")
+
+  -- Target unflags via UNIT_FACTION
+  mock.targetIsFFA = false
+  mock.fireEvent("UNIT_FACTION", "target")
+  falsy(frame:IsShown(), "hides when target is no longer PvP flagged")
+
+  -- Targeting a PvP-flagged unit does not override player's own PvP countdown
+  mock.targetIsPvP = true
+  mock.isPvP = true
+  mock.pvpTimerRunning = true
+  mock.pvpTimerMs = 120000
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  local selfLabel, selfTimer = ns.Display.GetTexts()
+  eq(selfLabel, "PVP FLAGGED", "player own PvP flag takes priority")
+  eq(selfTimer, "2:00", "player countdown still shown")
+
+  -- Player flag drops while still targeting PvP unit -> falls back to target alert
+  mock.isPvP = false
+  mock.pvpTimerRunning = false
+  mock.fireEvent("PLAYER_PVP_FLAG_CHANGED", false)
+  truthy(frame:IsShown(), "stays shown for PvP target after self flag drops")
+  local fallbackLabel, fallbackTimer = ns.Display.GetTexts()
+  eq(fallbackLabel, "TARGET PVP FLAGGED", "switches to target alert")
+  eq(fallbackTimer, "", "countdown cleared for target alert")
+
+  -- Clearing target hides overlay
+  mock.targetExists = false
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(frame:IsShown(), "hides when target cleared")
+
+  -- Option toggle disables target warning
+  mock.targetExists = true
+  mock.targetIsPvP = true
+  ns.db.warnOnPvPTarget = false
+  ns.EvaluatePvP()
+  falsy(frame:IsShown(), "hidden when warnOnPvPTarget option is off")
+end)
+
+test("ignores self-targeting and secret target PvP flags safely", function()
+  local ns = freshAddon(function()
+    mock.targetExists = true
+    mock.targetIsSelf = true
+    mock.targetIsPvP = true
+  end)
+
+  falsy(ns.Display.GetFrame():IsShown(), "self-target does not trigger target PvP alert")
+
+  mock.targetIsSelf = false
+  mock.targetIsPvP = mock.secretSentinel
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(ns.Display.GetFrame():IsShown(), "secret target PvP value ignored safely")
 end)
