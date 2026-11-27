@@ -51,6 +51,13 @@ local function safeString(value)
   return value
 end
 
+local function safeNumber(value)
+  if value == nil or isSecret(value) or type(value) ~= "number" or value ~= value then
+    return nil
+  end
+  return value
+end
+
 local function normalizeZoneName(name)
   local s = safeString(name)
   if not s then
@@ -271,7 +278,70 @@ local function readSpecialItem(questLogIndex, isComplete)
   }
 end
 
-local function buildQuestEntry(questID, logIndex, title, level, headerTitle, loc, isPinned, matchReason)
+-- Query Forever's active quest timers table: { [questID] = remainingSeconds }, okFlag.
+function Matcher.GetActiveTimerMap()
+  local timers = {}
+  if not (C_QuestLog and C_QuestLog.GetQuestTimers) then
+    return timers, false
+  end
+  local ok, raw = pcall(C_QuestLog.GetQuestTimers)
+  if not ok or type(raw) ~= "table" then
+    return timers, false
+  end
+  for _, info in ipairs(raw) do
+    if type(info) == "table" then
+      local qid = safeNumber(info.questID)
+      local remaining = safeNumber(info.questTimer)
+      if qid and qid > 0 and remaining and remaining >= 0 then
+        timers[qid] = remaining
+      end
+    end
+  end
+  return timers, true
+end
+
+local function readQuestTimer(questID, timerMap, now, isFailed)
+  if isFailed then
+    return nil
+  end
+  local remainingFromList = timerMap and timerMap[questID] or nil
+  local totalTime = nil
+  local fallbackRemaining = nil
+
+  if C_QuestLog and C_QuestLog.GetTimeAllowed then
+    local ok, total, elapsed = pcall(C_QuestLog.GetTimeAllowed, questID)
+    if ok then
+      total = safeNumber(total)
+      elapsed = safeNumber(elapsed)
+      if total and total > 0 then
+        totalTime = total
+        if elapsed and elapsed >= 0 and elapsed < total then
+          fallbackRemaining = total - elapsed
+        end
+      end
+    end
+  end
+
+  if remainingFromList ~= nil then
+    return {
+      remaining = remainingFromList,
+      totalTime = totalTime,
+      sampledAt = now,
+      source = "timers",
+    }
+  end
+  if fallbackRemaining ~= nil then
+    return {
+      remaining = fallbackRemaining,
+      totalTime = totalTime,
+      sampledAt = now,
+      source = "allowed",
+    }
+  end
+  return nil
+end
+
+local function buildQuestEntry(questID, logIndex, title, level, headerTitle, loc, isPinned, matchReason, timer)
   local isComplete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(questID) == true or false
   local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questID) == true or false
   local objectives = readQuestObjectives(questID)
@@ -295,14 +365,17 @@ local function buildQuestEntry(questID, logIndex, title, level, headerTitle, loc
     matchReason = matchReason,
     objectives = objectives,
     specialItem = readSpecialItem(logIndex, isComplete),
+    timer = isFailed and nil or timer,
   }
 end
 
 -- Returns { location = loc, activeQuests = {...}, pinnedQuests = {...}, allMatchedIDs = { [id]=true } }
 function Matcher.CollectQuests(pinnedSet)
   pinnedSet = pinnedSet or {}
+  local now = GetTime and GetTime() or 0
   local loc = Matcher.GetCurrentLocation()
   local onMap = collectOnMapQuestIDs(loc.mapIDs)
+  local timerMap = Matcher.GetActiveTimerMap()
 
   local activeQuests = {}
   local pinnedQuests = {}
@@ -323,6 +396,8 @@ function Matcher.CollectQuests(pinnedSet)
           seenQuestIDs[qid] = true
 
           local isPinned = pinnedSet[qid] == true
+          local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(qid) == true or false
+          local timer = readQuestTimer(qid, timerMap, now, isFailed)
           local normHeader = normalizeZoneName(currentHeader)
           local headerMatches = normHeader ~= nil and loc.nameSet[normHeader] == true
           local matchReason = nil
@@ -350,6 +425,10 @@ function Matcher.CollectQuests(pinnedSet)
             end
           end
 
+          if not matchReason and timer then
+            matchReason = "timed"
+          end
+
           if matchReason then
             local entry = buildQuestEntry(
               qid,
@@ -359,7 +438,8 @@ function Matcher.CollectQuests(pinnedSet)
               currentHeader,
               loc,
               isPinned,
-              matchReason
+              matchReason,
+              timer
             )
             activeQuests[#activeQuests + 1] = entry
             allMatchedIDs[qid] = true
@@ -372,7 +452,8 @@ function Matcher.CollectQuests(pinnedSet)
               currentHeader,
               loc,
               true,
-              "pinned"
+              "pinned",
+              timer
             )
             pinnedQuests[#pinnedQuests + 1] = entry
             allMatchedIDs[qid] = true
@@ -382,11 +463,18 @@ function Matcher.CollectQuests(pinnedSet)
     end
   end
 
-  -- Catch quests returned by GetQuestsOnMap or pinned whose Quest Log header is currently collapsed.
+  -- Catch quests returned by GetQuestsOnMap, active timers, or pinned whose Quest Log header is collapsed.
   local extraIDs = {}
   for qid in pairs(onMap) do
     if not seenQuestIDs[qid] and C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(qid) then
       extraIDs[#extraIDs + 1] = { id = qid, reason = "map_poi" }
+      seenQuestIDs[qid] = true
+    end
+  end
+  for qid in pairs(timerMap) do
+    local isFailed = C_QuestLog and C_QuestLog.IsFailed and C_QuestLog.IsFailed(qid) == true or false
+    if not seenQuestIDs[qid] and not isFailed and C_QuestLog and C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(qid) then
+      extraIDs[#extraIDs + 1] = { id = qid, reason = "timed" }
       seenQuestIDs[qid] = true
     end
   end
@@ -415,7 +503,9 @@ function Matcher.CollectQuests(pinnedSet)
         end
       end
     end
-    local entry = buildQuestEntry(qid, logIdx, title, 0, headerTitle, loc, pinnedSet[qid] == true, item.reason)
+    local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(qid) == true or false
+    local timer = readQuestTimer(qid, timerMap, now, isFailed)
+    local entry = buildQuestEntry(qid, logIdx, title, 0, headerTitle, loc, pinnedSet[qid] == true, item.reason, timer)
     if item.reason == "pinned" then
       pinnedQuests[#pinnedQuests + 1] = entry
     else

@@ -337,3 +337,114 @@ test("options registration and SavedVariables clamping", function()
   eq(mock.settingsCategories[1].name, "LizQuest", "Settings category named LizQuest")
   eq(#mock.settingsControls, 9, "6 checkboxes + 3 sliders registered")
 end)
+
+local function findQuestRow(questID)
+  for _, f in ipairs(mock.frames) do
+    if f.questData and f.questData.questID == questID and f:IsShown() then
+      return f
+    end
+  end
+  return nil
+end
+
+test("timed quests display live countdown from C_QuestLog.GetQuestTimers and tick via OnUpdate", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    -- In-zone quest 22 has 900s (15:00) left; completed quest 102 also has a 90s turn-in timer.
+    mock.questTimers = {
+      { questID = 22, questTimer = 900 },
+      { questID = 102, questTimer = 90 },
+    }
+  end)
+
+  local frame = mock.namedFrames["LizQuestTrackerFrame"]
+  truthy(frame:GetScript("OnUpdate"), "OnUpdate active while timed quests are displayed")
+
+  local row22 = findQuestRow(22)
+  local row102 = findQuestRow(102)
+  local row166 = findQuestRow(166)
+  truthy(row22 and row22.timerFS:IsShown(), "quest 22 shows timer")
+  eq(row22.timerFS:GetText(), "Time left: 15:00", "formats MM:SS timer")
+  truthy(row102 and row102.timerFS:IsShown(), "completed timed delivery quest 102 still shows timer")
+  eq(row102.timerFS:GetText(), "Time left: 1:30", "formats 90s timer")
+  truthy(row166 and not row166.timerFS:IsShown(), "untimed quest hides timer")
+
+  -- Advance timer into urgent range (<= 30s) and tick OnUpdate
+  mock.now = mock.now + 70
+  mock.questTimers = {
+    { questID = 22, questTimer = 830 },
+    { questID = 102, questTimer = 20 },
+  }
+  frame:GetScript("OnUpdate")(frame, 0.3)
+
+  eq(row22.timerFS:GetText(), "Time left: 13:50", "quest 22 timer updated")
+  eq(row102.timerFS:GetText(), "Time left: 0:20", "quest 102 timer updated to 0:20")
+  eq(row102.timerFS.r, 1.00, "urgent timer red channel")
+  eq(row102.timerFS.g, 0.35, "urgent timer green channel")
+
+  -- When all timers expire/clear from GetQuestTimers, OnUpdate triggers refresh and stops ticking
+  mock.questTimers = {}
+  frame:GetScript("OnUpdate")(frame, 0.3)
+  mock.flushTimers()
+
+  falsy(row22.timerFS:IsShown(), "quest 22 timer hidden after timer clears")
+  falsy(frame:GetScript("OnUpdate"), "OnUpdate cleared when no timed quests remain")
+  eq(ns.Tracker.FormatTimer(3661), "1:01:01", "formats H:MM:SS for timers >= 1 hour")
+end)
+
+test("out-of-zone timed quests stay visible and watched even across zones or collapsed headers", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    -- Quest 85 is in Elwynn Forest (out of Westfall); quest 777 is under a collapsed header.
+    mock.onQuest[777] = true
+    mock.titles[777] = "Keg Delivery"
+    mock.questTimers = {
+      { questID = 85, questTimer = 425 },
+      { questID = 777, questTimer = 180 },
+    }
+  end)
+
+  local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
+  truthy(data.allMatchedIDs[85], "out-of-zone timed quest 85 matched")
+  truthy(data.allMatchedIDs[777], "collapsed-header timed quest 777 matched")
+  truthy(mock.watchedSet[85], "out-of-zone timed quest 85 stays watched")
+  truthy(mock.watchedSet[777], "collapsed-header timed quest 777 stays watched")
+
+  local row85 = findQuestRow(85)
+  truthy(row85 and row85.timerFS:IsShown(), "out-of-zone timed quest renders timer")
+  eq(row85.timerFS:GetText(), "Time left: 7:05", "out-of-zone timer text")
+  eq(row85.questData.originTag, "Elwynn", "keeps origin tag on cross-zone timed quest")
+end)
+
+test("GetTimeAllowed fallback, failed quests, collapsed tracker, and secret values are handled safely", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    -- Quest 22 uses GetTimeAllowed fallback (not in GetQuestTimers)
+    mock.timeAllowed[22] = { total = 300, elapsed = 210 } -- 90s remaining (30% left -> warn)
+    -- Quest 166 is failed despite having a stale timer entry
+    mock.failed[166] = true
+    mock.questTimers = {
+      { questID = 166, questTimer = 5 },
+      { questID = mock.secretSentinel, questTimer = mock.secretSentinel },
+    }
+  end)
+
+  local row22 = findQuestRow(22)
+  local row166 = findQuestRow(166)
+  truthy(row22 and row22.timerFS:IsShown(), "GetTimeAllowed fallback displays timer")
+  eq(row22.timerFS:GetText(), "Time left: 1:30", "computes total - elapsed")
+  eq(row22.timerFS.r, 1.00, "warn color red channel")
+  eq(row22.timerFS.g, 0.72, "warn color green channel")
+  truthy(row166 and not row166.timerFS:IsShown(), "failed quest does not display timer")
+
+  -- Fallback timer counts down smoothly with GetTime()
+  local frame = mock.namedFrames["LizQuestTrackerFrame"]
+  mock.now = mock.now + 10
+  frame:GetScript("OnUpdate")(frame, 0.3)
+  eq(row22.timerFS:GetText(), "Time left: 1:20", "GetTimeAllowed timer counts down via GetTime")
+
+  -- Collapsing the tracker stops OnUpdate
+  ns.db.collapsed = true
+  ns.RefreshNow()
+  falsy(frame:GetScript("OnUpdate"), "OnUpdate stopped while collapsed")
+end)

@@ -168,6 +168,20 @@ _G.C_QuestLog = {
     return nil
   end,
   GetQuestObjectives = function(questID) return mock.objectives[questID] or {} end,
+  GetQuestTimers = function()
+    local out = {}
+    for _, t in ipairs(mock.questTimers) do
+      out[#out + 1] = { questID = t.questID, questTimer = t.questTimer }
+    end
+    return out
+  end,
+  GetTimeAllowed = function(questID)
+    local t = mock.timeAllowed[questID]
+    if t then
+      return t.total, t.elapsed
+    end
+    return nil
+  end,
   IsComplete = function(questID) return mock.completed[questID] == true end,
   IsFailed = function(questID) return mock.failed[questID] == true end,
   IsOnQuest = function(questID) return mock.onQuest[questID] == true end,
@@ -363,6 +377,8 @@ function mock.reset()
   mock.mapPOIs = {}
   mock.waypoints = {}
   mock.objectives = {}
+  mock.questTimers = {}
+  mock.timeAllowed = {}
   mock.completed = {}
   mock.failed = {}
   mock.onQuest = {}

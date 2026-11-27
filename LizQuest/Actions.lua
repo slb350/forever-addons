@@ -9,6 +9,105 @@ local managerHooked = false
 local isApplyingBlizzard = false
 local pendingBlizzardToggle = false
 local pendingItemRefresh = false
+local activeTimedRows = {}
+local timerRootFrame = nil
+local timerAccum = 0
+local timerRefreshPending = false
+
+local TIMER_COLORS = {
+  normal = { 0.60, 0.86, 1.00 },
+  warn = { 1.00, 0.72, 0.25 },
+  urgent = { 1.00, 0.35, 0.35 },
+}
+
+function Actions.FormatTimer(seconds)
+  local s = math.max(0, math.ceil(seconds or 0))
+  local hours = math.floor(s / 3600)
+  local mins = math.floor((s % 3600) / 60)
+  local secs = s % 60
+  if hours > 0 then
+    return string.format("%d:%02d:%02d", hours, mins, secs)
+  end
+  return string.format("%d:%02d", mins, secs)
+end
+
+function Actions.ApplyTimerDisplay(row, remaining, totalTime)
+  local c = TIMER_COLORS.normal
+  if remaining <= 30 then
+    c = TIMER_COLORS.urgent
+  elseif remaining <= 120 or (totalTime and totalTime > 0 and (remaining / totalTime) <= 0.33) then
+    c = TIMER_COLORS.warn
+  end
+  row.timerFS:SetText(string.format(ns.L.TIME_LEFT, Actions.FormatTimer(remaining)))
+  row.timerFS:SetTextColor(c[1], c[2], c[3], 1)
+end
+
+local function onTimerUpdate(_, elapsed)
+  timerAccum = timerAccum + (elapsed or 0)
+  if timerAccum < 0.25 then
+    return
+  end
+  timerAccum = 0
+  Actions.UpdateQuestTimers()
+end
+
+function Actions.SyncQuestTimers(rootFrame, timedRows)
+  timerRootFrame = rootFrame
+  activeTimedRows = timedRows or {}
+  timerRefreshPending = false
+  if not rootFrame then
+    return
+  end
+  if #activeTimedRows > 0 and rootFrame:IsShown() and not (ns.db and ns.db.collapsed) then
+    rootFrame:SetScript("OnUpdate", onTimerUpdate)
+  else
+    rootFrame:SetScript("OnUpdate", nil)
+    timerAccum = 0
+  end
+end
+
+function Actions.UpdateQuestTimers()
+  if #activeTimedRows == 0 then
+    Actions.SyncQuestTimers(timerRootFrame, {})
+    return
+  end
+  local now = GetTime and GetTime() or 0
+  local freshTimers, hasFresh = {}, false
+  if ns.Matcher and ns.Matcher.GetActiveTimerMap then
+    freshTimers, hasFresh = ns.Matcher.GetActiveTimerMap()
+  end
+
+  local needRefresh = false
+  for _, row in ipairs(activeTimedRows) do
+    local q = row.questData
+    local t = q and q.timer
+    if t and row.timerFS then
+      local remaining
+      if hasFresh and freshTimers[q.questID] ~= nil then
+        t.remaining = freshTimers[q.questID]
+        t.sampledAt = now
+        remaining = t.remaining
+      elseif hasFresh and t.source == "timers" then
+        remaining = 0
+        needRefresh = true
+      else
+        local elapsedSinceSample = math.max(0, now - (t.sampledAt or now))
+        remaining = math.max(0, t.remaining - elapsedSinceSample)
+        if remaining <= 0 and elapsedSinceSample >= (t.remaining + 1) then
+          needRefresh = true
+        end
+      end
+      Actions.ApplyTimerDisplay(row, remaining, t.totalTime)
+    end
+  end
+
+  if needRefresh and not timerRefreshPending then
+    timerRefreshPending = true
+    if ns.ScheduleRefresh then
+      ns.ScheduleRefresh()
+    end
+  end
+end
 
 function Actions.MakeBorder(frame)
   local edges = {}

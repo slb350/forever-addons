@@ -93,6 +93,12 @@ local function getQuestRow(index)
     badgeFS:Hide()
     row.badgeFS = badgeFS
 
+    local timerFS = row:CreateFontString(nil, "OVERLAY")
+    timerFS:SetJustifyH("LEFT")
+    timerFS:SetWordWrap(false)
+    timerFS:Hide()
+    row.timerFS = timerFS
+
     row:SetScript("OnEnter", function(self)
       self.highlight:Show()
     end)
@@ -124,6 +130,10 @@ end
 
 function Tracker.UpdateItemCooldowns()
   ns.Actions.UpdateItemCooldowns()
+end
+
+function Tracker.UpdateTimers()
+  ns.Actions.UpdateQuestTimers()
 end
 
 function Tracker.OnCombatEnd()
@@ -384,6 +394,22 @@ local function renderQuestGroup(quests, yOffset, width, fontSize, isTransparent,
     local measuredTitleH = (row.titleFS.GetStringHeight and row.titleFS:GetStringHeight()) or 0
     local innerY = math.max(titleHeight, measuredTitleH) + 3
 
+    if quest.timer then
+      setFont(row.timerFS, fontSize, "")
+      row.timerFS:ClearAllPoints()
+      row.timerFS:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X + OBJ_INDENT, -innerY)
+      row.timerFS:SetPoint("TOPRIGHT", row, "TOPRIGHT", -ROW_PAD_X, -innerY)
+      local now = GetTime and GetTime() or 0
+      local remaining = math.max(0, quest.timer.remaining - math.max(0, now - (quest.timer.sampledAt or now)))
+      ns.Actions.ApplyTimerDisplay(row, remaining, quest.timer.totalTime)
+      row.timerFS:Show()
+      local th = (row.timerFS.GetStringHeight and row.timerFS:GetStringHeight()) or 0
+      innerY = innerY + math.max(lineHeight, th) + 1
+      state.timedRows[#state.timedRows + 1] = row
+    else
+      row.timerFS:Hide()
+    end
+
     local lines = quest.isComplete and { { text = ns.L.READY_TO_TURN_IN, finished = true } } or quest.objectives
     for _, obj in ipairs(lines) do
       state.objIdx = state.objIdx + 1
@@ -428,12 +454,14 @@ function Tracker.Render(data)
 
   if not data then
     frame:Hide()
+    ns.Actions.SyncQuestTimers(frame, {})
     return
   end
 
   local totalCount = #data.activeQuests + #data.pinnedQuests
   if db.autoHideEmpty and totalCount == 0 then
     frame:Hide()
+    ns.Actions.SyncQuestTimers(frame, {})
     ns.Actions.UpdateSecureItemButtons(frame, {})
     return
   end
@@ -473,13 +501,14 @@ function Tracker.Render(data)
   if db.collapsed then
     scrollFrame:Hide()
     frame:SetHeight(HEADER_HEIGHT)
+    ns.Actions.SyncQuestTimers(frame, {})
     ns.Actions.UpdateSecureItemButtons(frame, {})
     return
   end
 
   scrollFrame:Show()
 
-  local state = { rowIdx = 0, objIdx = 0, itemBindings = {} }
+  local state = { rowIdx = 0, objIdx = 0, itemBindings = {}, timedRows = {} }
   local yOffset = 6
 
   if totalCount == 0 then
@@ -506,10 +535,13 @@ function Tracker.Render(data)
   for i = state.rowIdx + 1, #rowPool do
     rowPool[i]:Hide()
     rowPool[i].questData = nil
+    rowPool[i].timerFS:Hide()
   end
   for i = state.objIdx + 1, #objPool do
     objPool[i]:Hide()
   end
+
+  ns.Actions.SyncQuestTimers(frame, state.timedRows)
 
   local bodyH = math.max(26, yOffset + 4)
   contentFrame:SetHeight(bodyH)
@@ -517,5 +549,6 @@ function Tracker.Render(data)
   ns.Actions.UpdateSecureItemButtons(frame, state.itemBindings)
 end
 
+Tracker.FormatTimer = ns.Actions.FormatTimer
 Tracker.PALETTE = PALETTE
 ns.Tracker = Tracker

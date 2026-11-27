@@ -4,6 +4,7 @@ local L = {
   ADDON_NAME = "LizQuest",
   NO_ACTIVE_QUESTS = "No active quests in %s",
   READY_TO_TURN_IN = "Ready to turn in",
+  TIME_LEFT = "Time left: %s",
   PINNED_DIVIDER = "PINNED",
   UNKNOWN_ZONE = "Current Zone",
   -- Context menu
