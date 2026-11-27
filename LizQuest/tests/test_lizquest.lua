@@ -186,25 +186,42 @@ test("replaces default Blizzard ObjectiveTrackerFrame and respects combat lockdo
   local ns = freshAddon(seedWestfallQuestLog)
 
   falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden on load")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "Blizzard tracker alpha zeroed while replaced")
+  falsy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Blizzard tracker header hidden")
 
-  -- If Blizzard tries to re-show it out of combat, hook re-hides it
+  -- Blizzard Show(), SetShown(true), Update(), SetAlpha(1), and Manager:Init() all stay hidden
   _G.ObjectiveTrackerFrame:Show()
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "hook re-hides Blizzard tracker out of combat")
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Show() re-hidden out of combat")
 
-  -- During combat, re-showing sets alpha 0 and defers Hide until PLAYER_REGEN_ENABLED
+  _G.ObjectiveTrackerFrame:SetShown(true)
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "SetShown(true) re-hidden out of combat")
+
+  _G.ObjectiveTrackerFrame:Update()
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Update() re-hidden out of combat")
+  falsy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Header re-hidden after Update()")
+
+  _G.ObjectiveTrackerFrame:SetAlpha(1)
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "SetAlpha(1) forced back to 0")
+
+  _G.ObjectiveTrackerManager:Init()
+  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Manager:Init() stays hidden")
+
+  -- During combat, re-showing keeps alpha 0 and defers Hide until PLAYER_REGEN_ENABLED
   mock.inCombat = true
   _G.ObjectiveTrackerFrame:Show()
-  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha zeroed during combat")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha stays 0 during combat")
 
   mock.inCombat = false
   mock.fireEvent("PLAYER_REGEN_ENABLED")
   falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden after combat ends")
-  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "alpha restored cleanly")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha remains 0 while replaceDefault is true")
 
-  -- Turning off replaceDefault restores Blizzard tracker
+  -- Turning off replaceDefault restores Blizzard tracker cleanly
   ns.db.replaceDefault = false
   ns.Tracker.ApplyBlizzardTrackerState()
   truthy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker restored when disabled")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "alpha restored to 1 when disabled")
+  truthy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Header restored when disabled")
 end)
 
 test("usable quest item button binds secure attributes out of combat and defers in combat", function()

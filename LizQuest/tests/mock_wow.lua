@@ -75,6 +75,13 @@ function _G.CreateFrame(frameType, name, parent, template)
   function frame:UnregisterEvent(event) self.events[event] = nil end
   function frame:SetScript(kind, fn) self.scripts[kind] = fn end
   function frame:GetScript(kind) return self.scripts[kind] end
+  function frame:HookScript(kind, fn)
+    local prev = self.scripts[kind]
+    self.scripts[kind] = function(...)
+      if prev then prev(...) end
+      fn(...)
+    end
+  end
   function frame:SetSize(w, h) self.width, self.height = w, h end
   function frame:SetWidth(w) self.width = w end
   function frame:SetHeight(h) self.height = h end
@@ -107,8 +114,21 @@ function _G.CreateFrame(frameType, name, parent, template)
   function frame:GetVerticalScroll() return self.scroll end
   function frame:SetVerticalScroll(v) self.scroll = v end
   function frame:GetVerticalScrollRange() return self.scrollRange end
-  function frame:Show() self.shown = true end
+  function frame:Show()
+    local wasShown = self.shown
+    self.shown = true
+    if not wasShown and self.scripts.OnShow then
+      self.scripts.OnShow(self)
+    end
+  end
   function frame:Hide() self.shown = false end
+  function frame:SetShown(shown)
+    if shown then
+      self:Show()
+    else
+      self:Hide()
+    end
+  end
   function frame:IsShown() return self.shown end
   function frame:SetAlpha(a) self.alpha = a end
   function frame:GetAlpha() return self.alpha end
@@ -379,6 +399,19 @@ function mock.reset()
   _G.ObjectiveTrackerFrame = _G.CreateFrame("Frame", "ObjectiveTrackerFrame", _G.UIParent)
   _G.ObjectiveTrackerFrame.shown = true
   _G.ObjectiveTrackerFrame.alpha = 1
+  _G.ObjectiveTrackerFrame.Header = _G.CreateFrame("Frame", nil, _G.ObjectiveTrackerFrame)
+  function _G.ObjectiveTrackerFrame:Update()
+    self.Header:Show()
+    self:SetShown(true)
+  end
+  _G.ObjectiveTrackerManager = {
+    Init = function()
+      _G.ObjectiveTrackerFrame:Update()
+    end,
+    UpdateAll = function()
+      _G.ObjectiveTrackerFrame:Update()
+    end,
+  }
 end
 
 mock.reset()

@@ -4,7 +4,9 @@ local Actions = {}
 
 local MAX_SECURE_ITEMS = 12
 local itemButtons = {}
-local blizzardHooked = false
+local hookedFrames = {}
+local managerHooked = false
+local isApplyingBlizzard = false
 local pendingBlizzardToggle = false
 local pendingItemRefresh = false
 
@@ -223,46 +225,141 @@ function Actions.UpdateItemCooldowns()
   end
 end
 
-function Actions.ApplyBlizzardTrackerState()
-  local tracker = ObjectiveTrackerFrame
-  if not tracker then
+local function getBlizzardTrackers()
+  local list = {}
+  if ObjectiveTrackerFrame then
+    list[#list + 1] = ObjectiveTrackerFrame
+  end
+  if WatchFrame then
+    list[#list + 1] = WatchFrame
+  end
+  if QuestWatchFrame then
+    list[#list + 1] = QuestWatchFrame
+  end
+  return list
+end
+
+local function enforceFrameState(tracker)
+  if not tracker or isApplyingBlizzard then
     return
   end
+  local shouldHide = ns.db and ns.db.replaceDefault == true
+  isApplyingBlizzard = true
 
-  if not blizzardHooked and hooksecurefunc then
-    blizzardHooked = true
-    hooksecurefunc(tracker, "Show", function(self)
-      if not (ns.db and ns.db.replaceDefault) then
-        return
+  if shouldHide then
+    if tracker.SetAlpha then
+      tracker:SetAlpha(0)
+    end
+    if InCombatLockdown and InCombatLockdown() then
+      pendingBlizzardToggle = true
+    else
+      pendingBlizzardToggle = false
+      if tracker.Header and tracker.Header.Hide then
+        tracker.Header:Hide()
       end
-      if InCombatLockdown and InCombatLockdown() then
-        if self.SetAlpha then
-          self:SetAlpha(0)
+      if tracker.IsShown and tracker:IsShown() then
+        tracker:Hide()
+      elseif not tracker.IsShown and tracker.Hide then
+        tracker:Hide()
+      end
+    end
+  else
+    if tracker.SetAlpha then
+      tracker:SetAlpha(1)
+    end
+    if InCombatLockdown and InCombatLockdown() then
+      pendingBlizzardToggle = true
+    else
+      pendingBlizzardToggle = false
+      if tracker.Header and tracker.Header.Show then
+        tracker.Header:Show()
+      end
+      if tracker.Show then
+        tracker:Show()
+      end
+      if tracker.Update then
+        pcall(tracker.Update, tracker)
+      end
+    end
+  end
+
+  isApplyingBlizzard = false
+end
+
+local function hookBlizzardTracker(tracker)
+  if hookedFrames[tracker] then
+    return
+  end
+  hookedFrames[tracker] = true
+
+  local function onBlizzardVisible(self)
+    if ns.db and ns.db.replaceDefault then
+      enforceFrameState(self or tracker)
+    end
+  end
+
+  if tracker.HookScript then
+    pcall(tracker.HookScript, tracker, "OnShow", onBlizzardVisible)
+  end
+
+  if hooksecurefunc then
+    if tracker.Show then
+      hooksecurefunc(tracker, "Show", onBlizzardVisible)
+    end
+    if tracker.SetShown then
+      hooksecurefunc(tracker, "SetShown", function(self, shown)
+        if shown then
+          onBlizzardVisible(self)
         end
-        pendingBlizzardToggle = true
-      else
-        self:Hide()
+      end)
+    end
+    if tracker.Update then
+      hooksecurefunc(tracker, "Update", onBlizzardVisible)
+    end
+    if tracker.SetAlpha then
+      hooksecurefunc(tracker, "SetAlpha", function(self, alpha)
+        if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and alpha and alpha > 0 then
+          isApplyingBlizzard = true
+          self:SetAlpha(0)
+          isApplyingBlizzard = false
+        end
+      end)
+    end
+  end
+
+  if tracker.Header and tracker.Header.HookScript then
+    pcall(tracker.Header.HookScript, tracker.Header, "OnShow", function(header)
+      if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not (InCombatLockdown and InCombatLockdown()) then
+        isApplyingBlizzard = true
+        header:Hide()
+        isApplyingBlizzard = false
       end
     end)
   end
+end
 
-  local shouldHide = ns.db and ns.db.replaceDefault == true
-  if InCombatLockdown and InCombatLockdown() then
-    if tracker.SetAlpha then
-      tracker:SetAlpha(shouldHide and 0 or 1)
+function Actions.ApplyBlizzardTrackerState()
+  if not managerHooked and ObjectiveTrackerManager and hooksecurefunc then
+    managerHooked = true
+    if ObjectiveTrackerManager.Init then
+      hooksecurefunc(ObjectiveTrackerManager, "Init", function()
+        if ns.db and ns.db.replaceDefault then
+          Actions.ApplyBlizzardTrackerState()
+        end
+      end)
     end
-    pendingBlizzardToggle = true
-    return
+    if ObjectiveTrackerManager.UpdateAll then
+      hooksecurefunc(ObjectiveTrackerManager, "UpdateAll", function()
+        if ns.db and ns.db.replaceDefault then
+          Actions.ApplyBlizzardTrackerState()
+        end
+      end)
+    end
   end
 
-  pendingBlizzardToggle = false
-  if tracker.SetAlpha then
-    tracker:SetAlpha(1)
-  end
-  if shouldHide then
-    tracker:Hide()
-  else
-    tracker:Show()
+  for _, tracker in ipairs(getBlizzardTrackers()) do
+    hookBlizzardTracker(tracker)
+    enforceFrameState(tracker)
   end
 end
 

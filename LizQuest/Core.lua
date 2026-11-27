@@ -142,6 +142,9 @@ local function refreshNow()
   if not ns.db then
     return
   end
+  if ns.Tracker and ns.Tracker.ApplyBlizzardTrackerState then
+    ns.Tracker.ApplyBlizzardTrackerState()
+  end
   pruneStalePins()
   local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
   syncQuestWatches(data)
@@ -199,6 +202,7 @@ ns.ScheduleRefresh = scheduleRefresh
 -- Event driver
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("VARIABLES_LOADED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("ZONE_CHANGED")
 eventFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
@@ -228,7 +232,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
       ns.Tracker.ApplyBlizzardTrackerState()
     end
     scheduleRefresh()
-  elseif event == "PLAYER_ENTERING_WORLD" then
+  elseif event == "PLAYER_ENTERING_WORLD" or event == "VARIABLES_LOADED" then
     if ns.Tracker then
       ns.Tracker.ApplyBlizzardTrackerState()
     end
