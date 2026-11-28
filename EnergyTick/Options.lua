@@ -73,10 +73,12 @@ function ns.RegisterOptions()
     Settings.CreateCheckbox(category, setting, tooltip)
   end
 
-  addCheckbox("ENERGYTICK_ENABLED", "enabled", "Enable EnergyTick", "Show a 2-second Energy tick spark bar while in Cat Form or on Rogue.")
-  addCheckbox("ENERGYTICK_COMBAT_ONLY", "combatOnly", "Show in combat only", "Hide the Energy tick bar outside of combat.")
+  addCheckbox("ENERGYTICK_ENABLED", "enabled", "Enable EnergyTick", "Show a 2-second Energy tick spark bar while in Cat Form or on Rogue, and a Druid mana bar while shapeshifted.")
+  addCheckbox("ENERGYTICK_COMBAT_ONLY", "combatOnly", "Show in combat only", "Hide the Energy tick and shapeshift mana bars outside of combat.")
   addCheckbox("ENERGYTICK_COUNTDOWN", "showCountdown", "Show countdown text", "Display seconds until the next Energy tick on the bar.")
   addCheckbox("ENERGYTICK_SHIFT_ZONE", "showShiftZone", "Highlight powershift wait zone", "Shade the end of the bar red so you avoid powershifting right before an Energy tick.")
+  addCheckbox("ENERGYTICK_MANA_BAR", "showManaBar", "Show mana bar when shapeshifted", "Show your Druid mana bar underneath while in any shapeshift form (Cat, Bear, Travel, Aquatic, or Moonkin).")
+  addCheckbox("ENERGYTICK_MANA_TEXT", "showManaText", "Show mana text", "Display current and maximum mana values on the shapeshift mana bar.")
   addCheckbox("ENERGYTICK_LOCKED", "locked", "Lock bar position", "Prevent dragging the EnergyTick bar.")
 
   addSlider(
@@ -121,6 +123,21 @@ function ns.RegisterOptions()
     2,
     formatPx,
     "Height of the Energy tick bar.",
+    onChange
+  )
+
+  addSlider(
+    category,
+    "ENERGYTICK_MANA_HEIGHT",
+    "manaHeight",
+    db,
+    "Mana bar height",
+    ns.DEFAULT_DB.manaHeight,
+    6,
+    32,
+    2,
+    formatPx,
+    "Height of the Druid shapeshift mana bar.",
     onChange
   )
 

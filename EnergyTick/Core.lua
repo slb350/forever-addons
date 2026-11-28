@@ -2,6 +2,7 @@ local addonName, ns = ...
 
 local TICK_DURATION = 2.0
 local SPEND_GUARD_WINDOW = 0.14
+local POWER_TYPE_MANA = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
 local POWER_TYPE_ENERGY = (Enum and Enum.PowerType and Enum.PowerType.Energy) or 3
 
 local DEFAULT_DB = {
@@ -10,6 +11,9 @@ local DEFAULT_DB = {
   showCountdown = true,
   showShiftZone = true,
   shiftWaitSeconds = 0.40,
+  showManaBar = true,
+  showManaText = true,
+  manaHeight = 12,
   locked = false,
   width = 220,
   height = 14,
@@ -61,13 +65,22 @@ local function initDB()
     EnergyTickDB = {}
   end
   local db = EnergyTickDB
-  local boolKeys = { "enabled", "combatOnly", "showCountdown", "showShiftZone", "locked" }
+  local boolKeys = {
+    "enabled",
+    "combatOnly",
+    "showCountdown",
+    "showShiftZone",
+    "showManaBar",
+    "showManaText",
+    "locked",
+  }
   for _, k in ipairs(boolKeys) do
     if type(db[k]) ~= "boolean" then
       db[k] = DEFAULT_DB[k]
     end
   end
   db.shiftWaitSeconds = clampNumber(db.shiftWaitSeconds, 0.10, 0.80, DEFAULT_DB.shiftWaitSeconds)
+  db.manaHeight = clampNumber(db.manaHeight, 6, 32, DEFAULT_DB.manaHeight)
   db.width = clampNumber(db.width, 100, 420, DEFAULT_DB.width)
   db.height = clampNumber(db.height, 6, 36, DEFAULT_DB.height)
   db.opacity = clampNumber(db.opacity, 0.20, 1.0, DEFAULT_DB.opacity)
@@ -78,6 +91,8 @@ end
 
 ns.DEFAULT_DB = DEFAULT_DB
 ns.TICK_DURATION = TICK_DURATION
+ns.POWER_TYPE_MANA = POWER_TYPE_MANA
+ns.isSecret = isSecret
 ns.initDB = initDB
 
 local lastTickTime = 0
@@ -118,12 +133,44 @@ local function isEnergyActive()
   return cls == "ROGUE"
 end
 
-function ns.ShouldShow()
+local function isShapeshiftedDruid()
+  if getPlayerClass() ~= "DRUID" then
+    return false
+  end
+  if GetShapeshiftForm then
+    local form = safeNumber(GetShapeshiftForm())
+    if form and form > 0 then
+      return true
+    end
+  end
+  if UnitPowerType then
+    local pType, pToken = UnitPowerType("player")
+    local numType = safeNumber(pType)
+    local strToken = safeString(pToken)
+    if (numType ~= nil and numType ~= POWER_TYPE_MANA) or (strToken ~= nil and strToken ~= "MANA") then
+      return true
+    end
+  end
+  return false
+end
+
+local function isTestActive()
   if testEndTime then
     if GetTime() < testEndTime then
-      return true, true
+      return true
     end
     testEndTime = nil
+  end
+  return false
+end
+
+function ns.IsDruid()
+  return getPlayerClass() == "DRUID"
+end
+
+function ns.ShouldShowEnergy()
+  if isTestActive() then
+    return true, true
   end
   if not (ns.db and ns.db.enabled) then
     return false, false
@@ -135,6 +182,28 @@ function ns.ShouldShow()
     return false, false
   end
   return true, false
+end
+
+function ns.ShouldShowMana()
+  if isTestActive() then
+    return ns.db ~= nil and ns.db.showManaBar == true, true
+  end
+  if not (ns.db and ns.db.enabled and ns.db.showManaBar) then
+    return false, false
+  end
+  if not isShapeshiftedDruid() then
+    return false, false
+  end
+  if ns.db.combatOnly and not isInCombat() then
+    return false, false
+  end
+  return true, false
+end
+
+function ns.ShouldShow()
+  local showEnergy, isTest = ns.ShouldShowEnergy()
+  local showMana, isTestMana = ns.ShouldShowMana()
+  return showEnergy or showMana, isTest or isTestMana
 end
 
 -- Returns elapsed (0..2.0), remaining (0..2.0), progress (0..1.0), synced (bool).
@@ -178,9 +247,10 @@ function ns.Evaluate()
   if not ns.db then
     return
   end
-  local show, isTest = ns.ShouldShow()
+  local showEnergy, isTestEnergy = ns.ShouldShowEnergy()
+  local showMana, isTestMana = ns.ShouldShowMana()
   if ns.Display and ns.Display.SetVisible then
-    ns.Display.SetVisible(show, isTest)
+    ns.Display.SetVisible(showEnergy, showMana, isTestEnergy or isTestMana)
   end
 end
 
@@ -220,6 +290,7 @@ eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 local playerUnitEvents = {
   "UNIT_POWER_UPDATE",
+  "UNIT_MAXPOWER",
   "UNIT_DISPLAYPOWER",
   "UNIT_SPELLCAST_SUCCEEDED",
 }
@@ -259,8 +330,22 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
   end
 
   if event == "UNIT_POWER_UPDATE" then
-    if arg1 == "player" and safeString(arg2) == "ENERGY" then
-      ns.RecordEnergyUpdate()
+    if arg1 == "player" then
+      local powerToken = safeString(arg2)
+      if powerToken == "ENERGY" then
+        ns.RecordEnergyUpdate()
+      elseif powerToken == "MANA" or powerToken == nil then
+        if ns.Display and ns.Display.UpdateMana then
+          ns.Display.UpdateMana()
+        end
+      end
+    end
+    return
+  end
+
+  if event == "UNIT_MAXPOWER" then
+    if arg1 == "player" and ns.Display and ns.Display.UpdateMana then
+      ns.Display.UpdateMana()
     end
     return
   end

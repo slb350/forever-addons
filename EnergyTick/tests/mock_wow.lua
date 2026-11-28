@@ -14,6 +14,23 @@ function _G.UnitPowerType(unit)
   if unit ~= "player" then return 0, "MANA" end
   return mock.powerType, mock.powerToken
 end
+function _G.UnitPower(unit, powerType)
+  if unit ~= "player" then return 0 end
+  if powerType == 0 then
+    return mock.mana
+  end
+  return mock.power
+end
+function _G.UnitPowerMax(unit, powerType)
+  if unit ~= "player" then return 0 end
+  if powerType == 0 then
+    return mock.manaMax
+  end
+  return mock.powerMax
+end
+function _G.GetShapeshiftForm()
+  return mock.shapeshiftForm
+end
 function _G.UnitAffectingCombat(unit) return unit == "player" and mock.inCombat or false end
 function _G.InCombatLockdown() return mock.inCombat end
 function _G.issecretvalue(v) return v == mock.secretSentinel end
@@ -43,8 +60,21 @@ local function makeFontString()
   function fs:SetShadowColor(r, g, b, a) self.shadowColor = { r, g, b, a } end
   function fs:SetTextColor(r, g, b, a) self.color = { r, g, b, a } end
   function fs:SetText(t) self.text = t end
+  function fs:SetFormattedText(fmt, ...)
+    local args = { ... }
+    for i = 1, #args do
+      if args[i] == mock.secretSentinel then
+        self.text = "<secret>"
+        self.formattedArgs = args
+        return
+      end
+    end
+    self.text = string.format(fmt, ...)
+    self.formattedArgs = args
+  end
   function fs:GetText() return self.text end
   function fs:SetShown(v) self.shown = v and true or false end
+  function fs:IsShown() return self.shown end
   return fs
 end
 
@@ -83,6 +113,12 @@ function _G.CreateFrame(frameType, name, parent)
   function frame:IsShown() return self.shown end
   function frame:SetAlpha(a) self.alpha = a end
   function frame:SetScale(s) self.scale = s end
+  function frame:SetStatusBarTexture(t) self.statusBarTexture = t end
+  function frame:SetStatusBarColor(r, g, b, a) self.statusBarColor = { r, g, b, a } end
+  function frame:SetMinMaxValues(minVal, maxVal) self.minValue, self.maxValue = minVal, maxVal end
+  function frame:GetMinMaxValues() return self.minValue, self.maxValue end
+  function frame:SetValue(v) self.value = v end
+  function frame:GetValue() return self.value end
   function frame.CreateTexture() return makeTexture() end
   function frame.CreateFontString() return makeFontString() end
 
@@ -149,6 +185,11 @@ function mock.reset()
   mock.playerClassName = "Druid"
   mock.powerType = 0
   mock.powerToken = "MANA"
+  mock.power = 100
+  mock.powerMax = 100
+  mock.mana = 1800
+  mock.manaMax = 2400
+  mock.shapeshiftForm = 0
   mock.inCombat = false
   mock.secretSentinel = {}
   mock.settingsCategories = {}
