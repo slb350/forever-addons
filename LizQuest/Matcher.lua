@@ -341,7 +341,43 @@ local function readQuestTimer(questID, timerMap, now, isFailed)
   return nil
 end
 
-local function buildQuestEntry(questID, logIndex, title, level, headerTitle, loc, isPinned, matchReason, timer)
+local function resolveQuestLevel(questID, info)
+  local level = info and safeNumber(info.level) or nil
+  if level and level > 0 then
+    return level
+  end
+  if C_QuestLog and C_QuestLog.GetQuestDifficultyLevel then
+    local ok, diffLevel = pcall(C_QuestLog.GetQuestDifficultyLevel, questID)
+    if ok then
+      local n = safeNumber(diffLevel)
+      if n and n > 0 then
+        return n
+      end
+    end
+  end
+  return 0
+end
+
+local function isQuestElite(questID, info)
+  if info and (safeNumber(info.suggestedGroup) or 0) > 1 then
+    return true
+  end
+  if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+    local ok, tagInfo = pcall(C_QuestLog.GetQuestTagInfo, questID)
+    if ok and type(tagInfo) == "table" and tagInfo.isElite == true then
+      return true
+    end
+  end
+  if C_QuestLog and C_QuestLog.GetSuggestedGroupSize then
+    local ok, g = pcall(C_QuestLog.GetSuggestedGroupSize, questID)
+    if ok and (safeNumber(g) or 0) > 1 then
+      return true
+    end
+  end
+  return false
+end
+
+local function buildQuestEntry(questID, logIndex, title, info, headerTitle, loc, isPinned, matchReason, timer)
   local isComplete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(questID) == true or false
   local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questID) == true or false
   local objectives = readQuestObjectives(questID)
@@ -356,7 +392,8 @@ local function buildQuestEntry(questID, logIndex, title, level, headerTitle, loc
     questID = questID,
     questLogIndex = logIndex,
     title = title or ("Quest #" .. tostring(questID)),
-    level = level or 0,
+    level = resolveQuestLevel(questID, info),
+    isElite = isQuestElite(questID, info),
     headerTitle = headerTitle,
     originTag = originTag,
     isComplete = isComplete,
@@ -434,7 +471,7 @@ function Matcher.CollectQuests(pinnedSet)
               qid,
               info.questLogIndex or i,
               safeString(info.title),
-              info.level,
+              info,
               currentHeader,
               loc,
               isPinned,
@@ -448,7 +485,7 @@ function Matcher.CollectQuests(pinnedSet)
               qid,
               info.questLogIndex or i,
               safeString(info.title),
-              info.level,
+              info,
               currentHeader,
               loc,
               true,
@@ -492,7 +529,10 @@ function Matcher.CollectQuests(pinnedSet)
   for _, item in ipairs(extraIDs) do
     local qid = item.id
     local logIdx = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(qid) or nil
-    local title = C_QuestLog.GetTitleForQuestID and safeString(C_QuestLog.GetTitleForQuestID(qid)) or nil
+    local qInfo = (logIdx and C_QuestLog.GetInfo) and C_QuestLog.GetInfo(logIdx) or nil
+    local title = (qInfo and safeString(qInfo.title))
+      or (C_QuestLog.GetTitleForQuestID and safeString(C_QuestLog.GetTitleForQuestID(qid)))
+      or nil
     local headerTitle = nil
     if C_QuestLog.GetHeaderIndexForQuest and C_QuestLog.GetInfo then
       local hIdx = C_QuestLog.GetHeaderIndexForQuest(qid)
@@ -505,7 +545,7 @@ function Matcher.CollectQuests(pinnedSet)
     end
     local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(qid) == true or false
     local timer = readQuestTimer(qid, timerMap, now, isFailed)
-    local entry = buildQuestEntry(qid, logIdx, title, 0, headerTitle, loc, pinnedSet[qid] == true, item.reason, timer)
+    local entry = buildQuestEntry(qid, logIdx, title, qInfo, headerTitle, loc, pinnedSet[qid] == true, item.reason, timer)
     if item.reason == "pinned" then
       pinnedQuests[#pinnedQuests + 1] = entry
     else

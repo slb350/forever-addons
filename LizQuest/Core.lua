@@ -4,6 +4,7 @@ local DEFAULT_DB = {
   replaceDefault = true,
   syncQuestWatches = true,
   autoHideEmpty = false,
+  showQuestLevels = true,
   showOriginTags = true,
   showQuestItems = true,
   locked = false,
@@ -38,6 +39,7 @@ local function initDB()
     "replaceDefault",
     "syncQuestWatches",
     "autoHideEmpty",
+    "showQuestLevels",
     "showOriginTags",
     "showQuestItems",
     "locked",
@@ -216,6 +218,7 @@ eventFrame:RegisterEvent("QUEST_WATCH_UPDATE")
 eventFrame:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
 eventFrame:RegisterEvent("SUPER_TRACKING_CHANGED")
 eventFrame:RegisterEvent("BAG_UPDATE_COOLDOWN")
+eventFrame:RegisterEvent("PLAYER_LEVEL_UP")
 eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 pcall(eventFrame.RegisterEvent, eventFrame, "EDIT_MODE_LAYOUTS_UPDATED")

@@ -363,7 +363,9 @@ local function renderDetails(details)
 
   local metaParts = {}
   if details.level and details.level > 0 then
-    metaParts[#metaParts + 1] = string.format(L.MODAL_LEVEL, details.level)
+    local lr, lg, lb = ns.QuestDetails.GetLevelColor(details.level)
+    local hex = string.format("%02x%02x%02x", math.floor(lr * 255 + 0.5), math.floor(lg * 255 + 0.5), math.floor(lb * 255 + 0.5))
+    metaParts[#metaParts + 1] = string.format("|cff%s%s|r", hex, string.format(L.MODAL_LEVEL, details.level))
   end
   if details.headerTitle then
     metaParts[#metaParts + 1] = details.headerTitle

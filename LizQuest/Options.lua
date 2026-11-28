@@ -114,6 +114,17 @@ function ns.RegisterOptions()
 
   addCheckbox(
     category,
+    "LIZQUEST_SHOW_LEVELS",
+    "showQuestLevels",
+    db,
+    L.OPT_SHOW_LEVELS,
+    D.showQuestLevels,
+    L.OPT_SHOW_LEVELS_TIP,
+    onRefresh
+  )
+
+  addCheckbox(
+    category,
     "LIZQUEST_SHOW_ORIGIN",
     "showOriginTags",
     db,

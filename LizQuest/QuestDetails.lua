@@ -21,6 +21,59 @@ local function safeNumber(value)
   return value
 end
 
+local FALLBACK_LEVEL_COLOR = { 0.88, 0.80, 0.56 }
+
+local function getGreenRange(playerLevel)
+  if playerLevel <= 5 then
+    return 5
+  elseif playerLevel <= 39 then
+    return 5 + math.floor(playerLevel / 10) + 1
+  elseif playerLevel <= 59 then
+    return 5 + math.floor(playerLevel / 5)
+  end
+  return 14
+end
+
+function QuestDetails.GetLevelColor(level)
+  local lvl = safeNumber(level)
+  if not lvl or lvl <= 0 then
+    return FALLBACK_LEVEL_COLOR[1], FALLBACK_LEVEL_COLOR[2], FALLBACK_LEVEL_COLOR[3]
+  end
+  if GetQuestDifficultyColor then
+    local ok, color = pcall(GetQuestDifficultyColor, lvl)
+    if ok and type(color) == "table" then
+      local r, g, b = safeNumber(color.r), safeNumber(color.g), safeNumber(color.b)
+      if r and g and b then
+        return r, g, b
+      end
+    end
+  end
+  local playerLevel = UnitLevel and safeNumber(UnitLevel("player")) or nil
+  if not playerLevel or playerLevel <= 0 then
+    return FALLBACK_LEVEL_COLOR[1], FALLBACK_LEVEL_COLOR[2], FALLBACK_LEVEL_COLOR[3]
+  end
+  local diff = lvl - playerLevel
+  if diff >= 5 then
+    return 1.00, 0.25, 0.25
+  elseif diff >= 3 then
+    return 1.00, 0.50, 0.25
+  elseif diff >= -2 then
+    return 1.00, 0.88, 0.15
+  elseif diff >= -getGreenRange(playerLevel) then
+    return 0.30, 0.82, 0.35
+  end
+  return 0.58, 0.62, 0.68
+end
+
+function QuestDetails.FormatLevelText(level, isElite)
+  local lvl = safeNumber(level)
+  if not lvl or lvl <= 0 then
+    return nil
+  end
+  local s = tostring(math.floor(lvl + 0.5))
+  return isElite and (s .. "+") or s
+end
+
 function QuestDetails.FormatNumber(n)
   local s = tostring(math.floor((n or 0) + 0.5))
   local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
@@ -86,6 +139,12 @@ function QuestDetails.Collect(questOrID)
     or ("Quest #" .. tostring(questID))
 
   local level = (info and safeNumber(info.level)) or (seed and safeNumber(seed.level)) or 0
+  if level <= 0 and C_QuestLog and C_QuestLog.GetQuestDifficultyLevel then
+    local ok, diffLevel = pcall(C_QuestLog.GetQuestDifficultyLevel, questID)
+    if ok then
+      level = safeNumber(diffLevel) or 0
+    end
+  end
   local headerTitle = seed and safeString(seed.headerTitle) or nil
   if not headerTitle and C_QuestLog and C_QuestLog.GetHeaderIndexForQuest and C_QuestLog.GetInfo then
     local hIdx = C_QuestLog.GetHeaderIndexForQuest(questID)

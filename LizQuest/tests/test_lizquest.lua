@@ -345,7 +345,7 @@ test("options registration and SavedVariables clamping", function()
   eq(ns.db.replaceDefault, true, "invalid boolean reset to default")
   eq(#mock.registeredCategories, 1, "Settings category registered")
   eq(mock.settingsCategories[1].name, "LizQuest", "Settings category named LizQuest")
-  eq(#mock.settingsControls, 9, "6 checkboxes + 3 sliders registered")
+  eq(#mock.settingsControls, 10, "7 checkboxes + 3 sliders registered")
 end)
 
 local function findQuestRow(questID)
@@ -457,4 +457,62 @@ test("GetTimeAllowed fallback, failed quests, collapsed tracker, and secret valu
   ns.db.collapsed = true
   ns.RefreshNow()
   falsy(frame:GetScript("OnUpdate"), "OnUpdate stopped while collapsed")
+end)
+
+test("quest level badges show difficulty colors, elite +, collapsed-header fallback, option toggle, and level-up refresh", function()
+  local ns = freshAddon(function()
+    seedWestfallQuestLog()
+    mock.playerLevel = 15
+    -- Quest 166 (level 22) is elite/group; quest 777 is under a collapsed header with GetQuestDifficultyLevel
+    mock.questTags[166] = { tagName = "Group", isElite = true }
+    mock.onQuest[777] = true
+    mock.titles[777] = "Hidden Breadcrumb"
+    mock.difficultyLevels[777] = 18
+    mock.mapPOIs[1436][#mock.mapPOIs[1436] + 1] = { questID = 777, mapID = 1436 }
+  end)
+
+  local row22 = findQuestRow(22)
+  local row102 = findQuestRow(102)
+  local row166 = findQuestRow(166)
+  local row777 = findQuestRow(777)
+
+  truthy(row22 and row22.levelFS:IsShown() and row22.levelBg:IsShown(), "quest 22 shows level pill")
+  eq(row22.levelFS:GetText(), "12", "quest 22 level text")
+  eq(row22.levelFS.g, 0.82, "level 12 at player 15 uses green difficulty color")
+
+  truthy(row102 and row102.levelFS:IsShown(), "quest 102 shows level pill")
+  eq(row102.levelFS:GetText(), "13", "quest 102 level text")
+  eq(row102.levelFS.r, 1.00, "level 13 at player 15 uses yellow difficulty color")
+  eq(row102.levelFS.g, 0.88, "level 13 at player 15 uses yellow green-channel")
+
+  truthy(row166 and row166.levelFS:IsShown(), "quest 166 shows elite level pill")
+  eq(row166.levelFS:GetText(), "22+", "elite quest appends + to level badge")
+  eq(row166.levelFS.r, 1.00, "level 22 at player 15 uses red difficulty color")
+  eq(row166.levelFS.g, 0.25, "level 22 at player 15 uses red green-channel")
+
+  truthy(row777 and row777.levelFS:IsShown(), "collapsed-header quest 777 resolves level via GetQuestDifficultyLevel")
+  eq(row777.levelFS:GetText(), "18", "collapsed-header quest 777 level text")
+  eq(row777.levelFS.g, 0.50, "level 18 at player 15 uses orange difficulty color")
+
+  -- Ding to level 25 -> quest 12/13 turn gray, quest 22 turns green on PLAYER_LEVEL_UP
+  mock.playerLevel = 25
+  mock.fireEvent("PLAYER_LEVEL_UP", 25)
+  mock.flushTimers()
+  eq(row22.levelFS.r, 0.58, "level 12 turns gray at player 25")
+  eq(row166.levelFS.g, 0.82, "level 22 turns green at player 25")
+
+  -- Uses Blizzard GetQuestDifficultyColor when available
+  mock.difficultyColorFn = function()
+    return { r = 0.25, g = 0.75, b = 0.25 }
+  end
+  ns.RefreshNow()
+  eq(row22.levelFS.r, 0.25, "honors GetQuestDifficultyColor red")
+  eq(row22.levelFS.g, 0.75, "honors GetQuestDifficultyColor green")
+  mock.difficultyColorFn = nil
+
+  -- Disabling showQuestLevels hides all level pills
+  ns.db.showQuestLevels = false
+  ns.RefreshNow()
+  falsy(row22.levelFS:IsShown(), "levelFS hidden when showQuestLevels is false")
+  falsy(row22.levelBg:IsShown(), "levelBg hidden when showQuestLevels is false")
 end)

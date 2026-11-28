@@ -48,6 +48,31 @@ local function setFont(fs, size, flags)
   fs:SetShadowColor(0, 0, 0, 0.95)
 end
 
+local function makeHeaderButton(parent, alpha, fontSize, onClick, tipFn)
+  local btn = CreateFrame("Button", nil, parent)
+  btn:SetSize(18, 18)
+  local bg = btn:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(1, 1, 1, alpha)
+  local fs = btn:CreateFontString(nil, "OVERLAY")
+  fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+  setFont(fs, fontSize, "")
+  btn:SetScript("OnClick", onClick)
+  btn:SetScript("OnEnter", function(self)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText(tipFn())
+      GameTooltip:Show()
+    end
+  end)
+  btn:SetScript("OnLeave", function()
+    if GameTooltip then
+      GameTooltip:Hide()
+    end
+  end)
+  return btn, fs
+end
+
 local function getObjectiveFS(index)
   local fs = objPool[index]
   if not fs then
@@ -78,6 +103,16 @@ local function getQuestRow(index)
     completeBar:SetColorTexture(0.32, 0.85, 0.42, 1.0)
     completeBar:Hide()
     row.completeBar = completeBar
+
+    local levelBg = row:CreateTexture(nil, "ARTWORK")
+    levelBg:Hide()
+    row.levelBg = levelBg
+
+    local levelFS = row:CreateFontString(nil, "OVERLAY")
+    levelFS:SetJustifyH("CENTER")
+    levelFS:SetWordWrap(false)
+    levelFS:Hide()
+    row.levelFS = levelFS
 
     local titleFS = row:CreateFontString(nil, "OVERLAY")
     titleFS:SetJustifyH("LEFT")
@@ -126,17 +161,9 @@ local function getQuestRow(index)
   return row
 end
 
-function Tracker.ApplyBlizzardTrackerState()
-  ns.Actions.ApplyBlizzardTrackerState()
-end
-
-function Tracker.UpdateItemCooldowns()
-  ns.Actions.UpdateItemCooldowns()
-end
-
-function Tracker.UpdateTimers()
-  ns.Actions.UpdateQuestTimers()
-end
+Tracker.ApplyBlizzardTrackerState = ns.Actions.ApplyBlizzardTrackerState
+Tracker.UpdateItemCooldowns = ns.Actions.UpdateItemCooldowns
+Tracker.UpdateTimers = ns.Actions.UpdateQuestTimers
 
 function Tracker.OnCombatStart()
   if ns.QuestModal and ns.QuestModal.UpdateCombatState then
@@ -227,62 +254,27 @@ function Tracker.EnsureFrame()
   countFS:SetPoint("CENTER", countBgTex, "CENTER", 0, 0)
   setFont(countFS, 10, "")
 
-  local collapseBtn = CreateFrame("Button", nil, headerFrame)
-  collapseBtn:SetSize(18, 18)
-  collapseBtn:SetPoint("RIGHT", headerFrame, "RIGHT", -6, 0)
-  local cBg = collapseBtn:CreateTexture(nil, "BACKGROUND")
-  cBg:SetAllPoints()
-  cBg:SetColorTexture(1, 1, 1, 0.09)
-  collapseFS = collapseBtn:CreateFontString(nil, "OVERLAY")
-  collapseFS:SetPoint("CENTER", collapseBtn, "CENTER", 0, 0)
-  setFont(collapseFS, 13, "")
-  collapseBtn:SetScript("OnClick", function()
+  local collapseBtn
+  collapseBtn, collapseFS = makeHeaderButton(headerFrame, 0.09, 13, function()
     if ns.db then
       ns.db.collapsed = not ns.db.collapsed
       Tracker.Render(lastData)
     end
+  end, function()
+    return (ns.db and ns.db.collapsed) and ns.L.TIP_EXPAND or ns.L.TIP_COLLAPSE
   end)
-  collapseBtn:SetScript("OnEnter", function(self)
-    if GameTooltip then
-      GameTooltip:SetOwner(self, "ANCHOR_TOP")
-      GameTooltip:SetText((ns.db and ns.db.collapsed) and ns.L.TIP_EXPAND or ns.L.TIP_COLLAPSE)
-      GameTooltip:Show()
-    end
-  end)
-  collapseBtn:SetScript("OnLeave", function()
-    if GameTooltip then
-      GameTooltip:Hide()
-    end
-  end)
+  collapseBtn:SetPoint("RIGHT", headerFrame, "RIGHT", -6, 0)
 
-  local optionsBtn = CreateFrame("Button", nil, headerFrame)
-  optionsBtn:SetSize(18, 18)
-  optionsBtn:SetPoint("RIGHT", collapseBtn, "LEFT", -4, 0)
-  local oBg = optionsBtn:CreateTexture(nil, "BACKGROUND")
-  oBg:SetAllPoints()
-  oBg:SetColorTexture(1, 1, 1, 0.06)
-  local oFS = optionsBtn:CreateFontString(nil, "OVERLAY")
-  oFS:SetPoint("CENTER", optionsBtn, "CENTER", 0, 0)
-  setFont(oFS, 11, "")
-  oFS:SetText("=")
-  oFS:SetTextColor(0.84, 0.68, 0.32, 1)
-  optionsBtn:SetScript("OnClick", function()
+  local optionsBtn, oFS = makeHeaderButton(headerFrame, 0.06, 11, function()
     if ns.OpenOptions then
       ns.OpenOptions()
     end
+  end, function()
+    return ns.L.TIP_OPTIONS
   end)
-  optionsBtn:SetScript("OnEnter", function(self)
-    if GameTooltip then
-      GameTooltip:SetOwner(self, "ANCHOR_TOP")
-      GameTooltip:SetText(ns.L.TIP_OPTIONS)
-      GameTooltip:Show()
-    end
-  end)
-  optionsBtn:SetScript("OnLeave", function()
-    if GameTooltip then
-      GameTooltip:Hide()
-    end
-  end)
+  optionsBtn:SetPoint("RIGHT", collapseBtn, "LEFT", -4, 0)
+  oFS:SetText("=")
+  oFS:SetTextColor(0.84, 0.68, 0.32, 1)
 
   scrollFrame = CreateFrame("ScrollFrame", nil, rootFrame)
   scrollFrame:SetPoint("TOPLEFT", headerFrame, "BOTTOMLEFT", 0, -2)
@@ -385,10 +377,38 @@ local function renderQuestGroup(quests, yOffset, width, fontSize, isTransparent,
       end
     end
 
+    local levelW, levelH = 0, 0
+    local levelText = (not ns.db or ns.db.showQuestLevels ~= false)
+      and ns.QuestDetails
+      and ns.QuestDetails.FormatLevelText(quest.level, quest.isElite)
+      or nil
+    if levelText then
+      local levelFontSize = math.max(9, fontSize - 2)
+      setFont(row.levelFS, levelFontSize, "")
+      row.levelFS:SetText(levelText)
+      local textW = (row.levelFS.GetStringWidth and row.levelFS:GetStringWidth()) or (#levelText * 6)
+      local pillW = math.max(20, math.floor(textW + 8))
+      levelH = math.max(15, levelFontSize + 5)
+      local lr, lg, lb = ns.QuestDetails.GetLevelColor(quest.level)
+      row.levelBg:Show()
+      row.levelBg:SetSize(pillW, levelH)
+      row.levelBg:ClearAllPoints()
+      row.levelBg:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X, -2)
+      row.levelBg:SetColorTexture(isTransparent and 0 or lr, isTransparent and 0 or lg, isTransparent and 0 or lb, isTransparent and 0.45 or 0.16)
+      row.levelFS:Show()
+      row.levelFS:ClearAllPoints()
+      row.levelFS:SetPoint("CENTER", row.levelBg, "CENTER", 0, 0)
+      row.levelFS:SetTextColor(lr, lg, lb, 1)
+      levelW = pillW + 6
+    else
+      row.levelBg:Hide()
+      row.levelFS:Hide()
+    end
+
     local titlePrefix = quest.isPinned and "* " or ""
     setFont(row.titleFS, titleSize, "")
     row.titleFS:ClearAllPoints()
-    row.titleFS:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X, -2)
+    row.titleFS:SetPoint("TOPLEFT", row, "TOPLEFT", ROW_PAD_X + levelW, -2)
     row.titleFS:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(ROW_PAD_X + badgeW), -2)
     row.titleFS:SetText(titlePrefix .. (quest.title or ""))
 
@@ -403,7 +423,7 @@ local function renderQuestGroup(quests, yOffset, width, fontSize, isTransparent,
     row.titleFS:SetTextColor(tc[1], tc[2], tc[3], 1)
 
     local measuredTitleH = (row.titleFS.GetStringHeight and row.titleFS:GetStringHeight()) or 0
-    local innerY = math.max(titleHeight, measuredTitleH) + 3
+    local innerY = math.max(titleHeight, measuredTitleH, levelH) + 3
 
     if quest.timer then
       setFont(row.timerFS, fontSize, "")
@@ -546,6 +566,8 @@ function Tracker.Render(data)
   for i = state.rowIdx + 1, #rowPool do
     rowPool[i]:Hide()
     rowPool[i].questData = nil
+    rowPool[i].levelBg:Hide()
+    rowPool[i].levelFS:Hide()
     rowPool[i].timerFS:Hide()
   end
   for i = state.objIdx + 1, #objPool do

@@ -13,6 +13,8 @@ globals = {
   "GetZoneText",
   "IsInGroup",
   "IsShiftKeyDown",
+  "UnitLevel",
+  "GetQuestDifficultyColor",
   "issecretvalue",
   "hooksecurefunc",
   "C_Map",

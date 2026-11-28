@@ -17,6 +17,13 @@ function _G.GetRealZoneText() return mock.realZoneText end
 function _G.GetZoneText() return mock.zoneText end
 function _G.IsInGroup() return mock.inGroup end
 function _G.IsShiftKeyDown() return mock.shiftDown end
+function _G.UnitLevel(unit) return unit == "player" and mock.playerLevel or 0 end
+function _G.GetQuestDifficultyColor(level)
+  if mock.difficultyColorFn then
+    return mock.difficultyColorFn(level)
+  end
+  return nil
+end
 function _G.issecretvalue(v) return v == mock.secretSentinel end
 
 function _G.hooksecurefunc(tbl, name, hookFn)
@@ -242,6 +249,7 @@ _G.C_QuestLog = {
   SetAbandonQuest = function() mock.abandonPrepared = mock.selectedQuestID end,
   GetQuestTagInfo = function(questID) return mock.questTags[questID] end,
   GetSuggestedGroupSize = function(questID) return mock.suggestedGroup[questID] or 0 end,
+  GetQuestDifficultyLevel = function(questID) return mock.difficultyLevels[questID] or 0 end,
   GetRequiredMoney = function(questID) return mock.requiredMoney[questID] or 0 end,
   GetNextWaypointText = function(questID) return mock.waypointTexts[questID] end,
 }
@@ -477,6 +485,9 @@ function mock.reset()
   mock.completionTexts = {}
   mock.questTags = {}
   mock.suggestedGroup = {}
+  mock.difficultyLevels = {}
+  mock.playerLevel = 15
+  mock.difficultyColorFn = nil
   mock.requiredMoney = {}
   mock.waypointTexts = {}
   mock.rewardXP = {}
