@@ -13,10 +13,11 @@ DIST_DIR="$ROOT/dist"
 mkdir -p "$DIST_DIR"
 
 ZIPS=()
-ADDONS=()
+ADDON_LINES=()
 for dir in */; do
   name="${dir%/}"
-  if [ -f "$name/$name.toc" ]; then
+  toc="$name/$name.toc"
+  if [ -f "$toc" ]; then
     zip_path="$DIST_DIR/$name.zip"
     zip -r -q -X -FS "$zip_path" "$name" \
       -x "$name/tests/*" "$name/tests" \
@@ -24,7 +25,12 @@ for dir in */; do
          "*/.DS_Store" "*/._*" "*/Thumbs.db" \
          "*.bak" "*.tmp"
     ZIPS+=("$zip_path")
-    ADDONS+=("$name")
+    notes="$(awk '/^##[[:space:]]*Notes:/ { sub(/^##[[:space:]]*Notes:[[:space:]]*/, ""); print; exit }' "$toc" | tr -d '\r' | sed 's/[[:space:]]*$//')"
+    if [ -n "$notes" ]; then
+      ADDON_LINES+=("- \`$name.zip\` — $notes")
+    else
+      ADDON_LINES+=("- \`$name.zip\` — extract into \`World of Warcraft/_forever_/Interface/AddOns/\`")
+    fi
   fi
 done
 
@@ -51,11 +57,13 @@ fi
 
 SHA="$(git rev-parse --short HEAD)"
 SUBJECT="$(git log -1 --pretty=%s)"
-ADDON_LIST="$(printf -- '- `%s.zip` — extract into `World of Warcraft/_forever_/Interface/AddOns/`\n' "${ADDONS[@]}")"
+ADDON_LIST="$(printf '%s\n' "${ADDON_LINES[@]}")"
 NOTES="$(cat <<EOF
 Latest WoW Forever addon builds (commit \`$SHA\`: $SUBJECT).
 
 ### Downloads
+Extract any zip into \`World of Warcraft/_forever_/Interface/AddOns/\`:
+
 $ADDON_LIST
 
 Restart WoW Forever after installing a new addon folder; \`/reload\` picks up updates.
