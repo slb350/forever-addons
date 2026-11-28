@@ -1,0 +1,42 @@
+std = "lua51"
+max_line_length = false
+globals = {
+  -- WoW API
+  "CreateFrame",
+  "UIParent",
+  "GetTime",
+  "UnitClass",
+  "UnitExists",
+  "UnitIsDead",
+  "UnitIsDeadOrGhost",
+  "UnitAffectingCombat",
+  "UnitOnTaxi",
+  "IsMounted",
+  "InCombatLockdown",
+  "GetPetActionInfo",
+  "NUM_PET_ACTION_SLOTS",
+  "IsPlayerSpell",
+  "IsSpellKnown",
+  "C_SpellBook",
+  "C_UnitAuras",
+  "PlaySound",
+  "SOUNDKIT",
+  "issecretvalue",
+  "Settings",
+  "MinimalSliderWithSteppersMixin",
+  "STANDARD_TEXT_FONT",
+  "strlower",
+  "strtrim",
+  "SlashCmdList",
+  -- Addon globals
+  "PetAlertDB",
+  "SLASH_PETALERT1",
+  "SLASH_PETALERT2",
+  -- Test harness
+  "mock",
+  "test",
+  "eq",
+  "truthy",
+  "falsy",
+  "freshAddon",
+}

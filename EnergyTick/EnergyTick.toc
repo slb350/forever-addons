@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: EnergyTick
+## Notes: Secret-safe 2-second Energy tick spark and powershift timing bar for Feral Druids and Rogues.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: EnergyTickDB
+
+Core.lua
+Display.lua
+Options.lua

@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: DungeonReady
+## Notes: Forever pre-pull party/raid buff checker, loud low-durability dungeon alert, and 5-per-hour instance lockout tracker.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: DungeonReadyDB
+
+Data.lua
+Lockouts.lua
+Durability.lua
+Core.lua
+Display.lua
+Options.lua

@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: LockUtility
+## Notes: Warlock summon queue, Forever Soulstone/Healthstone tracker, and shard monitor.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: LockUtilityDB
+
+Data.lua
+Queue.lua
+Core.lua
+Panel.lua
+Options.lua

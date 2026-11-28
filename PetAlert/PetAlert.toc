@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: PetAlert
+## Notes: Flashes an unmistakable alert with sound when your pet dies, disappears, or sits on Passive in combat.
+## Author: Steve
+## Version: 1.0.0
+## SavedVariables: PetAlertDB
+
+Core.lua
+Display.lua
+Options.lua
