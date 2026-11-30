@@ -18,7 +18,24 @@ local FIRST_WINDOW_MIN_MS = FULL_PVP_TIMER_MS - ALERT_WINDOW_MS
 local WATCH_INTERVAL_SEC = 0.5
 
 local function isSecret(value)
-  return issecretvalue ~= nil and issecretvalue(value)
+  if issecretvalue ~= nil and issecretvalue(value) then
+    return true
+  end
+  if canaccessvalue ~= nil and not canaccessvalue(value) then
+    return true
+  end
+  return false
+end
+
+local function readSafeBool(fn, ...)
+  if not fn then
+    return false, false
+  end
+  local value = fn(...)
+  if isSecret(value) then
+    return false, true
+  end
+  return value == true or value == 1, false
 end
 
 local function clampNumber(v, minVal, maxVal, fallback)
@@ -72,6 +89,9 @@ local function isSuppressedByInstance()
     return false
   end
   local inInstance, instanceType = IsInInstance()
+  if isSecret(inInstance) or isSecret(instanceType) then
+    return false
+  end
   return inInstance and (instanceType == "pvp" or instanceType == "arena")
 end
 
@@ -94,18 +114,9 @@ local function queryPvPState()
     return { active = false, ffa = false, remainingMs = nil, isTest = false, isTarget = false, selfFlagged = false }
   end
 
-  local rawPvP = UnitIsPVP and UnitIsPVP("player") or false
-  local rawFFA = UnitIsPVPFreeForAll and UnitIsPVPFreeForAll("player") or false
-  local isPvP = (not isSecret(rawPvP)) and (rawPvP == true or rawPvP == 1)
-  local isFFA = (not isSecret(rawFFA)) and (rawFFA == true or rawFFA == 1)
-
-  local timerRunning = false
-  if IsPVPTimerRunning then
-    local rawRunning = IsPVPTimerRunning()
-    if not isSecret(rawRunning) then
-      timerRunning = rawRunning == true or rawRunning == 1
-    end
-  end
+  local isPvP = readSafeBool(UnitIsPVP, "player")
+  local isFFA = readSafeBool(UnitIsPVPFreeForAll, "player")
+  local timerRunning = readSafeBool(IsPVPTimerRunning)
 
   local remainingMs = nil
   if timerRunning and GetPVPTimer then
@@ -162,19 +173,14 @@ local function queryPvPState()
     permanentAlertUntil = nil
   end
 
-  if ns.db.warnOnPvPTarget and UnitExists and UnitExists("target") then
-    local rawIsSelf = UnitIsUnit and UnitIsUnit("target", "player") or false
-    local isSelf = (not isSecret(rawIsSelf)) and (rawIsSelf == true or rawIsSelf == 1)
-    if not isSelf then
-      local rawTargetPvP = UnitIsPVP and UnitIsPVP("target") or false
-      local rawTargetFFA = UnitIsPVPFreeForAll and UnitIsPVPFreeForAll("target") or false
-      local targetPvP = (not isSecret(rawTargetPvP)) and (rawTargetPvP == true or rawTargetPvP == 1)
-      local targetFFA = (not isSecret(rawTargetFFA)) and (rawTargetFFA == true or rawTargetFFA == 1)
+  if ns.db.warnOnPvPTarget and readSafeBool(UnitExists, "target") then
+    local isSelf, isSelfSecret = readSafeBool(UnitIsUnit, "target", "player")
+    if not isSelf and not isSelfSecret then
+      local targetPvP = readSafeBool(UnitIsPVP, "target")
+      local targetFFA = readSafeBool(UnitIsPVPFreeForAll, "target")
       if targetPvP or targetFFA then
-        local rawIsPlayer = UnitIsPlayer and UnitIsPlayer("target") or false
-        local rawCanAttack = UnitCanAttack and UnitCanAttack("player", "target") or false
-        local targetIsPlayer = (not isSecret(rawIsPlayer)) and (rawIsPlayer == true or rawIsPlayer == 1)
-        local targetCanAttack = (not isSecret(rawCanAttack)) and (rawCanAttack == true or rawCanAttack == 1)
+        local targetIsPlayer = readSafeBool(UnitIsPlayer, "target")
+        local targetCanAttack = readSafeBool(UnitCanAttack, "player", "target")
         -- Skip friendly NPCs (vendors, flight masters, town guards); still warn on PvP players and attackable NPCs.
         if targetIsPlayer or targetCanAttack then
           return {
@@ -283,7 +289,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     end
     evaluatePvP()
   elseif event == "UNIT_FACTION" then
-    if arg1 == "player" or arg1 == "target" then
+    if not isSecret(arg1) and (arg1 == "player" or arg1 == "target") then
       evaluatePvP()
     end
   else

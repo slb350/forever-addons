@@ -240,8 +240,31 @@ test("ignores self-targeting and secret target PvP flags safely", function()
 
   falsy(ns.Display.GetFrame():IsShown(), "self-target does not trigger target PvP alert")
 
+  mock.targetIsSelf = mock.secretSentinel
+  mock.targetIsPvP = true
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(ns.Display.GetFrame():IsShown(), "secret UnitIsUnit suppresses target alert safely")
+
   mock.targetIsSelf = false
   mock.targetIsPvP = mock.secretSentinel
   mock.fireEvent("PLAYER_TARGET_CHANGED")
   falsy(ns.Display.GetFrame():IsShown(), "secret target PvP value ignored safely")
+
+  mock.targetIsPvP = mock.inaccessibleSentinel
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(ns.Display.GetFrame():IsShown(), "inaccessible target PvP value ignored safely")
+
+  mock.targetIsPvP = true
+  mock.targetIsPlayer = mock.secretSentinel
+  mock.targetCanAttack = mock.secretSentinel
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(ns.Display.GetFrame():IsShown(), "secret target player/attack values ignored safely")
+
+  mock.targetExists = mock.secretSentinel
+  mock.targetIsPlayer = true
+  mock.fireEvent("PLAYER_TARGET_CHANGED")
+  falsy(ns.Display.GetFrame():IsShown(), "secret UnitExists ignored safely")
+
+  mock.fireEvent("UNIT_FACTION", mock.secretSentinel)
+  falsy(ns.Display.GetFrame():IsShown(), "secret UNIT_FACTION unit token ignored safely")
 end)

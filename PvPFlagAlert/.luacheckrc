@@ -16,6 +16,7 @@ globals = {
   "IsInInstance",
   "InCombatLockdown",
   "issecretvalue",
+  "canaccessvalue",
   "Settings",
   "MinimalSliderWithSteppersMixin",
   "STANDARD_TEXT_FONT",

@@ -20,23 +20,33 @@ function _G.UnitIsUnit(a, b)
 end
 function _G.UnitIsPlayer(unit)
   if unit == "player" then return true end
-  if unit == "target" then return mock.targetExists and mock.targetIsPlayer or false end
+  if unit == "target" then
+    if mock.targetExists then return mock.targetIsPlayer end
+    return false
+  end
   return false
 end
 function _G.UnitCanAttack(a, b)
   if a == "player" and b == "target" then
-    return mock.targetExists and mock.targetCanAttack or false
+    if mock.targetExists then return mock.targetCanAttack end
+    return false
   end
   return false
 end
 function _G.UnitIsPVP(unit)
   if unit == "player" then return mock.isPvP end
-  if unit == "target" then return mock.targetExists and mock.targetIsPvP or false end
+  if unit == "target" then
+    if mock.targetExists then return mock.targetIsPvP end
+    return false
+  end
   return false
 end
 function _G.UnitIsPVPFreeForAll(unit)
   if unit == "player" then return mock.isFFA end
-  if unit == "target" then return mock.targetExists and mock.targetIsFFA or false end
+  if unit == "target" then
+    if mock.targetExists then return mock.targetIsFFA end
+    return false
+  end
   return false
 end
 function _G.IsPVPTimerRunning() return mock.pvpTimerRunning end
@@ -44,6 +54,7 @@ function _G.GetPVPTimer() return mock.pvpTimerMs end
 function _G.IsInInstance() return mock.inInstance, mock.instanceType end
 function _G.InCombatLockdown() return mock.inCombat end
 function _G.issecretvalue(v) return v == mock.secretSentinel end
+function _G.canaccessvalue(v) return v ~= mock.secretSentinel and v ~= mock.inaccessibleSentinel end
 
 local function makeTexture()
   local tex = { shown = true }
@@ -184,6 +195,7 @@ function mock.reset()
   mock.instanceType = "none"
   mock.inCombat = false
   mock.secretSentinel = {}
+  mock.inaccessibleSentinel = {}
   mock.settingsCategories = {}
   mock.settingsRegistered = {}
   mock.settingsControls = {}
