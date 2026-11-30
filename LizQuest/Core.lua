@@ -67,19 +67,10 @@ ns.DEFAULT_DB = DEFAULT_DB
 ns.initDB = initDB
 
 local isSyncingWatches = false
+local pendingWatchSync = false
 local refreshScheduled = false
 
--- Sync WoW's quest watch list so active-zone and pinned quests are tracked and all others untracked.
-local function syncQuestWatches(data)
-  if not (ns.db and ns.db.syncQuestWatches and data) then
-    return
-  end
-  if not (C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetQuestIDForQuestWatchIndex) then
-    return
-  end
-
-  isSyncingWatches = true
-
+local function runWatchSync(data)
   local toRemove = {}
   local numWatches = C_QuestLog.GetNumQuestWatches() or 0
   for i = 1, numWatches do
@@ -96,7 +87,9 @@ local function syncQuestWatches(data)
   end
 
   if C_QuestLog.AddQuestWatch then
-    local maxWatches = (QuestWatchConsts and QuestWatchConsts.MAX_QUEST_WATCHES) or 25
+    local maxWatches = (Constants and Constants.QuestWatchConsts and Constants.QuestWatchConsts.MAX_QUEST_WATCHES)
+      or (QuestWatchConsts and QuestWatchConsts.MAX_QUEST_WATCHES)
+      or 25
     local ordered = {}
     for _, q in ipairs(data.activeQuests) do
       ordered[#ordered + 1] = q.questID
@@ -119,7 +112,25 @@ local function syncQuestWatches(data)
       end
     end
   end
+end
 
+-- Sync WoW's quest watch list so active-zone and pinned quests are tracked and all others untracked.
+local function syncQuestWatches(data)
+  if not (ns.db and ns.db.syncQuestWatches and data) then
+    pendingWatchSync = false
+    return
+  end
+  if not (C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetQuestIDForQuestWatchIndex) then
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    pendingWatchSync = true
+    return
+  end
+
+  pendingWatchSync = false
+  isSyncingWatches = true
+  pcall(runWatchSync, data)
   isSyncingWatches = false
 end
 
@@ -144,9 +155,6 @@ local function refreshNow()
   if not ns.db then
     return
   end
-  if ns.Tracker and ns.Tracker.ApplyBlizzardTrackerState then
-    ns.Tracker.ApplyBlizzardTrackerState()
-  end
   pruneStalePins()
   local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
   syncQuestWatches(data)
@@ -159,7 +167,9 @@ local function scheduleRefresh()
     return
   end
   refreshScheduled = true
-  if C_Timer and C_Timer.NewTimer then
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0.1, refreshNow)
+  elseif C_Timer and C_Timer.NewTimer then
     C_Timer.NewTimer(0.1, refreshNow)
   else
     refreshNow()
@@ -216,7 +226,6 @@ eventFrame:RegisterEvent("QUEST_TURNED_IN")
 eventFrame:RegisterEvent("QUEST_POI_UPDATE")
 eventFrame:RegisterEvent("QUEST_WATCH_UPDATE")
 eventFrame:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
-eventFrame:RegisterEvent("SUPER_TRACKING_CHANGED")
 eventFrame:RegisterEvent("BAG_UPDATE_COOLDOWN")
 eventFrame:RegisterEvent("PLAYER_LEVEL_UP")
 eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -280,6 +289,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_REGEN_ENABLED" then
     if ns.Tracker and ns.Tracker.OnCombatEnd then
       ns.Tracker.OnCombatEnd()
+    end
+    if pendingWatchSync then
+      pendingWatchSync = false
+      refreshNow()
     end
   else
     scheduleRefresh()

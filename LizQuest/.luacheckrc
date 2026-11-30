@@ -22,6 +22,8 @@ globals = {
   "C_SuperTrack",
   "C_Timer",
   "C_Container",
+  "C_Item",
+  "Constants",
   "Enum",
   "Enum.UIMapType",
   "Settings",

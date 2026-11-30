@@ -72,12 +72,22 @@ function ns.RegisterOptions()
     end
   end
 
+  local function onRerender()
+    if ns.Tracker and ns.Tracker.Rerender then
+      ns.Tracker.Rerender()
+    elseif ns.RefreshNow then
+      ns.RefreshNow()
+    end
+  end
+
   local function onReplaceChange()
     if ns.Tracker and ns.Tracker.ApplyBlizzardTrackerState then
       ns.Tracker.ApplyBlizzardTrackerState()
     end
-    onRefresh()
+    onRerender()
   end
+
+  local function onNoOp() end
 
   addCheckbox(
     category,
@@ -109,7 +119,7 @@ function ns.RegisterOptions()
     L.OPT_AUTO_HIDE_EMPTY,
     D.autoHideEmpty,
     L.OPT_AUTO_HIDE_EMPTY_TIP,
-    onRefresh
+    onRerender
   )
 
   addCheckbox(
@@ -120,7 +130,7 @@ function ns.RegisterOptions()
     L.OPT_SHOW_LEVELS,
     D.showQuestLevels,
     L.OPT_SHOW_LEVELS_TIP,
-    onRefresh
+    onRerender
   )
 
   addCheckbox(
@@ -131,7 +141,7 @@ function ns.RegisterOptions()
     L.OPT_SHOW_ORIGIN,
     D.showOriginTags,
     L.OPT_SHOW_ORIGIN_TIP,
-    onRefresh
+    onRerender
   )
 
   addCheckbox(
@@ -142,7 +152,7 @@ function ns.RegisterOptions()
     L.OPT_SHOW_ITEMS,
     D.showQuestItems,
     L.OPT_SHOW_ITEMS_TIP,
-    onRefresh
+    onRerender
   )
 
   addCheckbox(
@@ -153,7 +163,7 @@ function ns.RegisterOptions()
     L.OPT_LOCK_POSITION,
     D.locked,
     L.OPT_LOCK_POSITION_TIP,
-    onRefresh
+    onNoOp
   )
 
   addSlider(
@@ -168,7 +178,7 @@ function ns.RegisterOptions()
     0.05,
     formatPercent,
     L.OPT_BG_OPACITY_TIP,
-    onRefresh
+    onRerender
   )
 
   addSlider(
@@ -183,7 +193,7 @@ function ns.RegisterOptions()
     1,
     formatPoints,
     L.OPT_FONT_SIZE_TIP,
-    onRefresh
+    onRerender
   )
 
   addSlider(
@@ -198,7 +208,7 @@ function ns.RegisterOptions()
     8,
     formatPixels,
     L.OPT_WIDTH_TIP,
-    onRefresh
+    onRerender
   )
 
   Settings.RegisterAddOnCategory(category)

@@ -27,14 +27,21 @@ local currentQuestID = nil
 local lastQuestSeed = nil
 
 local function setFont(fs, size, flags)
-  fs:SetFont(DEFAULT_FONT, size, flags or "")
+  local f = flags or ""
+  if fs._lqFontSize == size and fs._lqFontFlags == f then
+    return
+  end
+  fs._lqFontSize = size
+  fs._lqFontFlags = f
+  fs:SetFont(DEFAULT_FONT, size, f)
   fs:SetShadowOffset(1, -1)
   fs:SetShadowColor(0, 0, 0, 0.95)
 end
 
 local function getQualityColor(quality)
-  if GetItemQualityColor and type(quality) == "number" then
-    local ok, r, g, b = pcall(GetItemQualityColor, quality)
+  local colorFn = (C_Item and C_Item.GetItemQualityColor) or GetItemQualityColor
+  if colorFn and type(quality) == "number" then
+    local ok, r, g, b = pcall(colorFn, quality)
     if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
       return r, g, b
     end
@@ -312,6 +319,9 @@ local function addTextBlock(state, text, size, r, g, b, indent, extraGap)
   fs:ClearAllPoints()
   fs:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", PAD_X + (indent or 0), -state.y)
   fs:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -PAD_X, -state.y)
+  if fs.SetWidth then
+    fs:SetWidth(math.max(60, MODAL_WIDTH - PAD_X * 2 - (indent or 0)))
+  end
   fs:SetText(text)
   fs:SetTextColor(r, g, b, 1)
   fs:Show()

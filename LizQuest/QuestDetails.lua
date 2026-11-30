@@ -181,7 +181,7 @@ function QuestDetails.Collect(questOrID)
 
   local prevSelected = C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest() or nil
   local selectedSwitched = false
-  if C_QuestLog and C_QuestLog.SetSelectedQuest then
+  if prevSelected ~= questID and C_QuestLog and C_QuestLog.SetSelectedQuest then
     selectedSwitched = pcall(C_QuestLog.SetSelectedQuest, questID) == true
   end
 
@@ -216,7 +216,7 @@ function QuestDetails.Collect(questOrID)
     requiredMoney = ok and safeNumber(val) or 0
   end
 
-  local choices = readRewardList("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, questID, true)
+  local choices = readRewardList("choice", GetNumQuestLogChoices, GetQuestLogChoiceInfo, questID, false)
   local rewards = readRewardList("reward", GetNumQuestLogRewards, GetQuestLogRewardInfo, questID, nil)
 
   if selectedSwitched and prevSelected and prevSelected > 0 and prevSelected ~= questID and C_QuestLog.SetSelectedQuest then

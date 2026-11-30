@@ -5,7 +5,8 @@ _G.mock = mock
 _G.strlower = string.lower
 _G.strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 _G.STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
-_G.QuestWatchConsts = { MAX_QUEST_WATCHES = 25 }
+_G.Constants = { QuestWatchConsts = { MAX_QUEST_WATCHES = 25 } }
+_G.QuestWatchConsts = _G.Constants.QuestWatchConsts
 _G.Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 } }
 
 function _G.GetLocale() return "enUS" end
@@ -57,6 +58,7 @@ local function makeFontString()
   function fs:SetFont(...) self.fontArgs = { ... } end
   function fs:SetPoint(...) self.point = { ... } end
   function fs:ClearAllPoints() self.point = nil end
+  function fs:SetWidth(w) self.width = w end
   function fs:SetJustifyH(j) self.justifyH = j end
   function fs:SetWordWrap(w) self.wordWrap = w end
   function fs:SetShadowOffset(x, y) self.shadowOffset = { x, y } end
@@ -93,6 +95,15 @@ function _G.CreateFrame(frameType, name, parent, template)
   function frame:SetWidth(w) self.width = w end
   function frame:SetHeight(h) self.height = h end
   function frame:GetHeight() return self.height end
+  function frame:GetLeft() return self.mockLeft or 1000 end
+  function frame:GetTop()
+    if self.mockTop then return self.mockTop end
+    if self.point and self.point[1] == "TOPLEFT" and type(self.point[5]) == "number" then
+      return 700 + self.point[5]
+    end
+    return 700
+  end
+  function frame:GetBottom() return self.mockBottom or (self:GetTop() - self.height) end
   function frame:SetParent(p)
     if mock.inCombat and self.protectedParent then
       error("Blocked SetParent during combat!")
@@ -136,7 +147,13 @@ function _G.CreateFrame(frameType, name, parent, template)
       self.scripts.OnShow(self)
     end
   end
-  function frame:Hide() self.shown = false end
+  function frame:Hide()
+    local wasShown = self.shown
+    self.shown = false
+    if wasShown and self.scripts.OnHide then
+      self.scripts.OnHide(self)
+    end
+  end
   function frame:SetShown(shown)
     if shown then
       self:Show()
@@ -520,6 +537,8 @@ function mock.reset()
   _G.ObjectiveTrackerFrame.shown = true
   _G.ObjectiveTrackerFrame.alpha = 1
   _G.ObjectiveTrackerFrame.Header = _G.CreateFrame("Frame", nil, _G.ObjectiveTrackerFrame)
+  _G.ObjectiveTrackerFrame.Header.MinimizeButton = _G.CreateFrame("Button", nil, _G.ObjectiveTrackerFrame.Header)
+  _G.ObjectiveTrackerFrame.Header.MinimizeButton.mouseEnabled = true
   local rawUpdate = function(self)
     self.Header:Show()
     self:Show()

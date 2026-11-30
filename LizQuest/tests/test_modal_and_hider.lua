@@ -116,34 +116,67 @@ test("quest info modal opens safely during combat with full details, rewards, an
   falsy(modal:IsShown(), "close button hides modal")
 end)
 
-test("Blizzard ObjectiveTrackerFrame stays invisible via hidden parent even on DirtiableMixin closure, EditMode reparent, and combat", function()
+test("Blizzard ObjectiveTrackerFrame stays invisible via alpha-only suppression across DirtiableMixin, EditMode, and combat", function()
   local ns = freshAddon(seedModalQuestLog)
-  local hider = mock.namedFrames["LizQuestBlizzardHider"]
 
-  truthy(hider, "hidden parent frame created")
-  falsy(hider:IsShown(), "hidden parent frame is hidden")
-  eq(_G.ObjectiveTrackerFrame:GetParent(), hider, "ObjectiveTrackerFrame reparented to hidden parent")
-  falsy(_G.ObjectiveTrackerFrame:IsVisible(), "ObjectiveTrackerFrame is not visible")
+  falsy(mock.namedFrames["LizQuestBlizzardHider"], "does not create tainting hidden parent frame")
+  eq(_G.ObjectiveTrackerFrame:GetParent(), _G.UIParentRightManagedFrameContainer, "never reparents ObjectiveTrackerFrame")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "ObjectiveTrackerFrame alpha is 0")
 
-  -- Even when DirtiableMixin calls its pre-bound unhooked Update closure, tracker stays hidden
+  -- DirtiableMixin calling its pre-bound Update closure cannot make tracker visible (alpha remains 0)
   _G.ObjectiveTrackerFrame._dirtyUpdateClosure()
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "DirtiableMixin closure cannot show tracker")
-  falsy(_G.ObjectiveTrackerFrame:IsVisible(), "DirtiableMixin closure cannot make tracker visible")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "DirtiableMixin closure keeps alpha 0")
 
-  -- Even when EditMode / RightManagedFrameContainer calls SetParent back to UIParent, hook immediately restores hidden parent
-  _G.ObjectiveTrackerFrame:SetParent(_G.UIParentRightManagedFrameContainer)
-  eq(_G.ObjectiveTrackerFrame:GetParent(), hider, "SetParent hook keeps tracker in hidden parent")
-  falsy(_G.ObjectiveTrackerFrame:IsVisible(), "tracker remains invisible after EditMode SetParent")
+  -- Entering EditMode restores alpha so user can edit layout; exiting EditMode hides it again
+  _G.EditModeManagerFrame.editModeActive = true
+  _G.EditModeManagerFrame:Show()
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "EditMode enter restores ObjectiveTrackerFrame alpha")
 
-  -- During combat, even if Blizzard calls raw Show() directly, hidden parent guarantees IsVisible() == false
+  _G.EditModeManagerFrame.editModeActive = false
+  _G.EditModeManagerFrame:Hide()
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "EditMode exit re-zeroes ObjectiveTrackerFrame alpha")
+
+  -- During combat, LizQuest never calls SetParent or SetAlpha on ObjectiveTrackerFrame
   mock.inCombat = true
-  _G.ObjectiveTrackerFrame.shown = true
-  falsy(_G.ObjectiveTrackerFrame:IsVisible(), "hidden parent keeps tracker invisible even during combat")
+  _G.ObjectiveTrackerFrame.protectedParent = true
+  ns.RefreshNow()
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha stays 0 during combat without mutating tracker")
 
-  -- Disabling replaceDefault restores original managed parent and visibility
+  -- Disabling replaceDefault out of combat restores alpha cleanly
   mock.inCombat = false
   ns.db.replaceDefault = false
   ns.Tracker.ApplyBlizzardTrackerState()
-  eq(_G.ObjectiveTrackerFrame:GetParent(), _G.UIParentRightManagedFrameContainer, "restores original managed parent")
-  truthy(_G.ObjectiveTrackerFrame:IsVisible(), "Blizzard tracker visible again when replaceDefault is off")
+  eq(_G.ObjectiveTrackerFrame:GetParent(), _G.UIParentRightManagedFrameContainer, "managed parent preserved")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "alpha restored to 1 when replaceDefault is off")
+end)
+
+test("visual options rerender without watch sync and combat defers watch sync until combat ends", function()
+  local ns = freshAddon(seedModalQuestLog)
+  mock.watchOps = {}
+
+  -- Changing a visual slider (width) should rerender tracker without touching quest watches
+  ns.db.width = 300
+  local widthSetting = nil
+  for _, s in ipairs(mock.settingsRegistered) do
+    if s.key == "width" then
+      widthSetting = s
+      break
+    end
+  end
+  truthy(widthSetting, "width setting registered")
+  widthSetting.callbacks[1](widthSetting, 300)
+  eq(mock.namedFrames["LizQuestTrackerFrame"].width, 300, "tracker width updated via Rerender")
+  eq(#mock.watchOps, 0, "visual option change does not sync quest watches")
+
+  -- Entering combat defers watch sync until PLAYER_REGEN_ENABLED
+  mock.inCombat = true
+  mock.setWatched({ 999 })
+  mock.watchOps = {}
+  ns.RefreshNow()
+  eq(#mock.watchOps, 0, "watch sync deferred during combat")
+
+  mock.inCombat = false
+  mock.fireEvent("PLAYER_REGEN_ENABLED")
+  falsy(mock.watchedSet[999], "deferred watch sync flushed when combat ended")
+  truthy(mock.watchedSet[22], "active quest watched after combat ended")
 end)

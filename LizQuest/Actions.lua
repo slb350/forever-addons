@@ -4,14 +4,15 @@ local Actions = {}
 
 local MAX_SECURE_ITEMS = 12
 local itemButtons = {}
+local lastItemParent = nil
+local lastItemScrollFrame = nil
+local lastItemBindings = nil
 local hookedFrames = {}
-local originalParents = {}
-local hiddenParent = nil
-local managerHooked = false
 local editModeHooked = false
 local isApplyingBlizzard = false
 local pendingBlizzardToggle = false
 local pendingItemRefresh = false
+local repositionScheduled = false
 local activeTimedRows = {}
 local timerRootFrame = nil
 local timerAccum = 0
@@ -34,15 +35,24 @@ function Actions.FormatTimer(seconds)
   return string.format("%d:%02d", mins, secs)
 end
 
-function Actions.ApplyTimerDisplay(row, remaining, totalTime)
-  local c = TIMER_COLORS.normal
+function Actions.ApplyTimerDisplay(row, remaining, totalTime, force)
+  local displaySec = math.max(0, math.ceil(remaining or 0))
+  local colorKey = "normal"
   if remaining <= 30 then
-    c = TIMER_COLORS.urgent
+    colorKey = "urgent"
   elseif remaining <= 120 or (totalTime and totalTime > 0 and (remaining / totalTime) <= 0.33) then
-    c = TIMER_COLORS.warn
+    colorKey = "warn"
   end
-  row.timerFS:SetText(string.format(ns.L.TIME_LEFT, Actions.FormatTimer(remaining)))
-  row.timerFS:SetTextColor(c[1], c[2], c[3], 1)
+
+  if force or row._lqTimerSec ~= displaySec then
+    row._lqTimerSec = displaySec
+    row.timerFS:SetText(string.format(ns.L.TIME_LEFT, Actions.FormatTimer(displaySec)))
+  end
+  if force or row._lqTimerColor ~= colorKey then
+    row._lqTimerColor = colorKey
+    local c = TIMER_COLORS[colorKey]
+    row.timerFS:SetTextColor(c[1], c[2], c[3], 1)
+  end
 end
 
 local function onTimerUpdate(_, elapsed)
@@ -243,14 +253,62 @@ function Actions.OpenQuestContextMenu(owner, quest)
   end)
 end
 
-function Actions.EnsureSecureItemPool(parent)
+local function resolveSecureItemValue(link)
+  if type(link) == "string" then
+    local itemID = link:match("item:(%d+)")
+    if itemID then
+      return "item:" .. itemID
+    end
+  end
+  return link
+end
+
+local function computeItemButtonCoords(binding, parentFrame, scrollFrame)
+  local row = binding and binding.row or nil
+  local left = row and row.GetLeft and row:GetLeft() or nil
+  local top = row and row.GetTop and row:GetTop() or nil
+
+  if not left then
+    left = (scrollFrame and scrollFrame.GetLeft and scrollFrame:GetLeft())
+      or (parentFrame and parentFrame.GetLeft and parentFrame:GetLeft())
+      or nil
+  end
+  if not top and scrollFrame and scrollFrame.GetTop then
+    local sTop = scrollFrame:GetTop()
+    if type(sTop) == "number" then
+      local scrollOffset = scrollFrame.GetVerticalScroll and scrollFrame:GetVerticalScroll() or 0
+      top = sTop - (binding.yOffset or 0) + scrollOffset
+    end
+  end
+
+  if type(left) ~= "number" or type(top) ~= "number" then
+    return nil, nil, false
+  end
+
+  if scrollFrame and scrollFrame.GetTop and scrollFrame.GetBottom then
+    local sTop = scrollFrame:GetTop()
+    local sBottom = scrollFrame:GetBottom()
+    if type(sTop) == "number" and type(sBottom) == "number" and sTop > sBottom then
+      if top > (sTop + 4) or (top - 28) < (sBottom - 4) then
+        return left, top, true
+      end
+    end
+  end
+
+  return left, top, false
+end
+
+function Actions.EnsureSecureItemPool()
   if #itemButtons > 0 or (InCombatLockdown and InCombatLockdown()) then
     return
   end
   for i = 1, MAX_SECURE_ITEMS do
-    local btn = CreateFrame("Button", "LizQuestItemButton" .. i, parent, "SecureActionButtonTemplate")
+    -- Parent to UIParent (never LizQuestTrackerFrame) so protected buttons cannot
+    -- impose combat lockdown on the tracker frame or quest rows.
+    local btn = CreateFrame("Button", "LizQuestItemButton" .. i, UIParent, "SecureActionButtonTemplate")
+    btn:SetFrameStrata("MEDIUM")
     btn:SetSize(28, 28)
-    btn:RegisterForClicks("AnyUp", "AnyDown")
+    btn:RegisterForClicks("AnyUp")
     btn:Hide()
 
     local bg = btn:CreateTexture(nil, "BACKGROUND")
@@ -293,38 +351,86 @@ function Actions.EnsureSecureItemPool(parent)
   end
 end
 
-function Actions.UpdateSecureItemButtons(parent, itemBindings)
+local function clearItemButton(btn)
+  btn.questLogIndex = nil
+  btn.itemLink = nil
+  btn:SetAttribute("type", nil)
+  btn:SetAttribute("item", nil)
+  btn:Hide()
+end
+
+function Actions.HideSecureItemButtonsTemporarily()
+  if InCombatLockdown and InCombatLockdown() then
+    return
+  end
+  for _, btn in ipairs(itemButtons) do
+    btn:Hide()
+  end
+end
+
+function Actions.UpdateSecureItemButtons(parentFrame, itemBindings, scrollFrame)
+  lastItemParent = parentFrame or lastItemParent
+  lastItemScrollFrame = scrollFrame or lastItemScrollFrame
+  lastItemBindings = itemBindings or {}
+
   if InCombatLockdown and InCombatLockdown() then
     pendingItemRefresh = true
     return
   end
   pendingItemRefresh = false
-  Actions.EnsureSecureItemPool(parent)
+  Actions.EnsureSecureItemPool()
 
-  local showItems = ns.db and ns.db.showQuestItems == true
+  local trackerVisible = (not lastItemParent) or (lastItemParent:IsShown() and not (ns.db and ns.db.collapsed))
+  local showItems = trackerVisible and ns.db and ns.db.showQuestItems == true
+  local needsDeferredLayout = false
+
   for i = 1, #itemButtons do
     local btn = itemButtons[i]
-    local binding = showItems and itemBindings[i] or nil
+    local binding = showItems and lastItemBindings[i] or nil
     if binding and binding.item and binding.row then
-      btn.questLogIndex = binding.item.questLogIndex
-      btn.itemLink = binding.item.link
-      btn:SetAttribute("type", "item")
-      btn:SetAttribute("item", binding.item.link)
-      if binding.item.icon then
-        btn.icon:SetTexture(binding.item.icon)
-      end
-      btn:ClearAllPoints()
-      btn:SetPoint("TOPRIGHT", binding.row, "TOPLEFT", -6, -1)
-      btn:Show()
-      if GetQuestLogSpecialItemCooldown and CooldownFrame_Set and binding.item.questLogIndex then
-        local start, duration, enable = GetQuestLogSpecialItemCooldown(binding.item.questLogIndex)
-        CooldownFrame_Set(btn.cooldown, start or 0, duration or 0, enable)
+      local left, top, clipped = computeItemButtonCoords(binding, lastItemParent, lastItemScrollFrame)
+      if clipped then
+        clearItemButton(btn)
+      elseif left and top then
+        btn.questLogIndex = binding.item.questLogIndex
+        btn.itemLink = binding.item.link
+        btn:SetAttribute("type", "item")
+        btn:SetAttribute("item", resolveSecureItemValue(binding.item.link))
+        if binding.item.icon then
+          btn.icon:SetTexture(binding.item.icon)
+        end
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", math.floor(left - 6 + 0.5), math.floor(top - 1 + 0.5))
+        btn:Show()
+        if GetQuestLogSpecialItemCooldown and CooldownFrame_Set and binding.item.questLogIndex then
+          local start, duration, enable = GetQuestLogSpecialItemCooldown(binding.item.questLogIndex)
+          CooldownFrame_Set(btn.cooldown, start or 0, duration or 0, enable)
+        end
+      else
+        needsDeferredLayout = true
+        btn:Hide()
       end
     else
-      btn.questLogIndex = nil
-      btn.itemLink = nil
-      btn:Hide()
+      clearItemButton(btn)
     end
+  end
+
+  if needsDeferredLayout and not repositionScheduled and C_Timer and C_Timer.After then
+    repositionScheduled = true
+    C_Timer.After(0, function()
+      repositionScheduled = false
+      Actions.RepositionSecureItemButtons()
+    end)
+  end
+end
+
+function Actions.RepositionSecureItemButtons()
+  if InCombatLockdown and InCombatLockdown() then
+    pendingItemRefresh = true
+    return
+  end
+  if lastItemBindings then
+    Actions.UpdateSecureItemButtons(lastItemParent, lastItemBindings, lastItemScrollFrame)
   end
 end
 
@@ -340,30 +446,10 @@ function Actions.UpdateItemCooldowns()
   end
 end
 
-local function ensureHiddenParent()
-  if not hiddenParent then
-    hiddenParent = CreateFrame("Frame", "LizQuestBlizzardHider", UIParent)
-    if hiddenParent.SetAllPoints then
-      hiddenParent:SetAllPoints(UIParent)
-    end
-    hiddenParent:Hide()
-  end
-  return hiddenParent
-end
-
 local function isEditModeActive()
   return EditModeManagerFrame
     and EditModeManagerFrame.IsEditModeActive
     and EditModeManagerFrame:IsEditModeActive() == true
-end
-
-local function withApplyingGuard(fn)
-  if isApplyingBlizzard then
-    return
-  end
-  isApplyingBlizzard = true
-  pcall(fn)
-  isApplyingBlizzard = false
 end
 
 local function getBlizzardTrackers()
@@ -388,7 +474,7 @@ local function getBlizzardTrackers()
   add(QuestWatchFrame)
   if QuestTimerFrame then
     local p = QuestTimerFrame.GetParent and QuestTimerFrame:GetParent() or nil
-    if p ~= ObjectiveTrackerFrame and p ~= hiddenParent then
+    if p ~= ObjectiveTrackerFrame then
       add(QuestTimerFrame)
     end
   end
@@ -399,59 +485,26 @@ local function enforceFrameState(tracker)
   if not tracker or isApplyingBlizzard then
     return
   end
-  local shouldHide = ns.db and ns.db.replaceDefault == true
-  if shouldHide and isEditModeActive() then
+  if InCombatLockdown and InCombatLockdown() then
+    pendingBlizzardToggle = true
     return
   end
 
-  withApplyingGuard(function()
-    if shouldHide then
-      local hider = ensureHiddenParent()
-      if tracker.SetAlpha then
-        pcall(tracker.SetAlpha, tracker, 0)
-      end
-      if InCombatLockdown and InCombatLockdown() then
-        pendingBlizzardToggle = true
-      else
-        pendingBlizzardToggle = false
-        local curParent = tracker.GetParent and tracker:GetParent() or nil
-        if curParent and curParent ~= hider then
-          originalParents[tracker] = curParent
-        end
-        if tracker.SetParent and curParent ~= hider then
-          pcall(tracker.SetParent, tracker, hider)
-        end
-        if tracker.Header and tracker.Header.Hide then
-          pcall(tracker.Header.Hide, tracker.Header)
-        end
-        if tracker.Hide then
-          pcall(tracker.Hide, tracker)
-        end
-      end
-    else
-      if tracker.SetAlpha then
-        pcall(tracker.SetAlpha, tracker, 1)
-      end
-      if InCombatLockdown and InCombatLockdown() then
-        pendingBlizzardToggle = true
-      else
-        pendingBlizzardToggle = false
-        local curParent = tracker.GetParent and tracker:GetParent() or nil
-        if hiddenParent and curParent == hiddenParent and tracker.SetParent then
-          pcall(tracker.SetParent, tracker, originalParents[tracker] or UIParent)
-        end
-        if tracker.Header and tracker.Header.Show then
-          pcall(tracker.Header.Show, tracker.Header)
-        end
-        if tracker.Show then
-          pcall(tracker.Show, tracker)
-        end
-        if tracker.Update then
-          pcall(tracker.Update, tracker)
-        end
-      end
-    end
-  end)
+  local shouldHide = (ns.db and ns.db.replaceDefault == true) and not isEditModeActive()
+  local targetAlpha = shouldHide and 0 or 1
+
+  -- Never call SetParent, Hide, Show, or Update on ObjectiveTrackerFrame: it is a
+  -- managed EditMode frame whose visibility/layout changes trigger ManageFramePositions()
+  -- and taint UIParentRightManagedFrameContainer. Alpha-only suppression keeps it
+  -- invisible without tainting layout or managed frames.
+  isApplyingBlizzard = true
+  if tracker.SetAlpha and ((not tracker.GetAlpha) or tracker:GetAlpha() ~= targetAlpha) then
+    tracker:SetAlpha(targetAlpha)
+  end
+  if tracker.Header and tracker.Header.MinimizeButton and tracker.Header.MinimizeButton.EnableMouse then
+    tracker.Header.MinimizeButton:EnableMouse(not shouldHide)
+  end
+  isApplyingBlizzard = false
 end
 
 local function hookBlizzardTracker(tracker)
@@ -460,104 +513,58 @@ local function hookBlizzardTracker(tracker)
   end
   hookedFrames[tracker] = true
 
-  local function onBlizzardVisible(self)
-    if ns.db and ns.db.replaceDefault then
-      enforceFrameState(self or tracker)
-    end
-  end
-
-  if tracker.HookScript then
-    pcall(tracker.HookScript, tracker, "OnShow", onBlizzardVisible)
-  end
-
-  if hooksecurefunc then
-    if tracker.Show then
-      hooksecurefunc(tracker, "Show", onBlizzardVisible)
-    end
-    if tracker.SetShown then
-      hooksecurefunc(tracker, "SetShown", function(self, shown)
-        if shown then
-          onBlizzardVisible(self)
-        end
-      end)
-    end
-    if tracker.Update then
-      hooksecurefunc(tracker, "Update", onBlizzardVisible)
-    end
-    if tracker.SetAlpha then
-      hooksecurefunc(tracker, "SetAlpha", function(self, alpha)
-        if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not isEditModeActive() and alpha and alpha > 0 then
-          withApplyingGuard(function()
-            pcall(self.SetAlpha, self, 0)
-          end)
-        end
-      end)
-    end
-    if tracker.SetParent then
-      hooksecurefunc(tracker, "SetParent", function(self, newParent)
-        if isApplyingBlizzard then
+  if hooksecurefunc and tracker.SetAlpha then
+    hooksecurefunc(tracker, "SetAlpha", function(self, alpha)
+      if isApplyingBlizzard then
+        return
+      end
+      if ns.db and ns.db.replaceDefault and not isEditModeActive() and alpha and alpha > 0 then
+        if InCombatLockdown and InCombatLockdown() then
+          pendingBlizzardToggle = true
           return
         end
-        if newParent and newParent ~= hiddenParent then
-          originalParents[self] = newParent
-        end
-        if ns.db and ns.db.replaceDefault and not isEditModeActive() and newParent ~= hiddenParent then
-          enforceFrameState(self)
-        end
-      end)
-    end
-  end
-
-  if tracker.Header and tracker.Header.HookScript then
-    pcall(tracker.Header.HookScript, tracker.Header, "OnShow", function(header)
-      if not isApplyingBlizzard and ns.db and ns.db.replaceDefault and not isEditModeActive() and not (InCombatLockdown and InCombatLockdown()) then
-        withApplyingGuard(function()
-          pcall(header.Hide, header)
-        end)
+        isApplyingBlizzard = true
+        self:SetAlpha(0)
+        isApplyingBlizzard = false
       end
     end)
   end
 end
 
 function Actions.ApplyBlizzardTrackerState()
-  if not managerHooked and ObjectiveTrackerManager and hooksecurefunc then
-    managerHooked = true
-    local function reapply()
-      if ns.db and ns.db.replaceDefault then
-        Actions.ApplyBlizzardTrackerState()
-      end
-    end
-    if ObjectiveTrackerManager.Init then
-      hooksecurefunc(ObjectiveTrackerManager, "Init", reapply)
-    end
-    if ObjectiveTrackerManager.UpdateAll then
-      hooksecurefunc(ObjectiveTrackerManager, "UpdateAll", reapply)
-    end
-    if ObjectiveTrackerManager.AddContainer then
-      hooksecurefunc(ObjectiveTrackerManager, "AddContainer", reapply)
-    end
-    if ObjectiveTrackerManager.SetModuleContainer then
-      hooksecurefunc(ObjectiveTrackerManager, "SetModuleContainer", reapply)
-    end
-  end
-
   if not editModeHooked then
     if EditModeManagerFrame and EditModeManagerFrame.HookScript then
       editModeHooked = true
-      pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnHide", function()
+      EditModeManagerFrame:HookScript("OnShow", function()
+        if ns.db and ns.db.replaceDefault then
+          Actions.ApplyBlizzardTrackerState()
+        end
+      end)
+      EditModeManagerFrame:HookScript("OnHide", function()
         if ns.db and ns.db.replaceDefault then
           Actions.ApplyBlizzardTrackerState()
         end
       end)
     elseif EventRegistry and EventRegistry.RegisterCallback then
       editModeHooked = true
-      pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", function()
+      EventRegistry:RegisterCallback("EditMode.Enter", function()
+        if ns.db and ns.db.replaceDefault then
+          Actions.ApplyBlizzardTrackerState()
+        end
+      end)
+      EventRegistry:RegisterCallback("EditMode.Exit", function()
         if ns.db and ns.db.replaceDefault then
           Actions.ApplyBlizzardTrackerState()
         end
       end)
     end
   end
+
+  if InCombatLockdown and InCombatLockdown() then
+    pendingBlizzardToggle = true
+    return
+  end
+  pendingBlizzardToggle = false
 
   for _, tracker in ipairs(getBlizzardTrackers()) do
     hookBlizzardTracker(tracker)

@@ -182,46 +182,44 @@ test("manual pinning keeps out-of-zone quest visible and tracked until unpinned 
   falsy(ns.db.pinnedQuests[85], "pin cleared on turn-in")
 end)
 
-test("replaces default Blizzard ObjectiveTrackerFrame and respects combat lockdown", function()
+test("replaces default Blizzard ObjectiveTrackerFrame via alpha without tainting parent or visibility", function()
   local ns = freshAddon(seedWestfallQuestLog)
 
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden on load")
+  eq(_G.ObjectiveTrackerFrame:GetParent(), _G.UIParentRightManagedFrameContainer, "managed parent untouched")
   eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "Blizzard tracker alpha zeroed while replaced")
-  falsy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Blizzard tracker header hidden")
+  falsy(_G.ObjectiveTrackerFrame.Header.MinimizeButton.mouseEnabled, "header minimize button mouse disabled")
 
-  -- Blizzard Show(), SetShown(true), Update(), SetAlpha(1), and Manager:Init() all stay hidden
+  -- Blizzard Show(), SetShown(true), Update(), SetAlpha(1), and Manager:Init() all keep alpha 0 without reparenting
   _G.ObjectiveTrackerFrame:Show()
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Show() re-hidden out of combat")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "Show() keeps alpha 0")
 
   _G.ObjectiveTrackerFrame:SetShown(true)
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "SetShown(true) re-hidden out of combat")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "SetShown(true) keeps alpha 0")
 
   _G.ObjectiveTrackerFrame:Update()
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Update() re-hidden out of combat")
-  falsy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Header re-hidden after Update()")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "Update() keeps alpha 0")
 
   _G.ObjectiveTrackerFrame:SetAlpha(1)
-  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "SetAlpha(1) forced back to 0")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "SetAlpha(1) forced back to 0 out of combat")
 
   _G.ObjectiveTrackerManager:Init()
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Manager:Init() stays hidden")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "Manager:Init() keeps alpha 0")
 
-  -- During combat, re-showing keeps alpha 0 and defers Hide until PLAYER_REGEN_ENABLED
+  -- During combat, SetAlpha(1) is deferred rather than mutating Blizzard tracker in combat lockdown
   mock.inCombat = true
-  _G.ObjectiveTrackerFrame:Show()
-  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha stays 0 during combat")
+  _G.ObjectiveTrackerFrame:SetAlpha(1)
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "does not mutate ObjectiveTrackerFrame during combat")
 
   mock.inCombat = false
   mock.fireEvent("PLAYER_REGEN_ENABLED")
-  falsy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker hidden after combat ends")
-  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha remains 0 while replaceDefault is true")
+  eq(_G.ObjectiveTrackerFrame:GetAlpha(), 0, "alpha re-zeroed once combat ends")
 
-  -- Turning off replaceDefault restores Blizzard tracker cleanly
+  -- Turning off replaceDefault restores Blizzard tracker alpha and mouse cleanly
   ns.db.replaceDefault = false
   ns.Tracker.ApplyBlizzardTrackerState()
-  truthy(_G.ObjectiveTrackerFrame:IsShown(), "Blizzard tracker restored when disabled")
+  eq(_G.ObjectiveTrackerFrame:GetParent(), _G.UIParentRightManagedFrameContainer, "managed parent still intact")
   eq(_G.ObjectiveTrackerFrame:GetAlpha(), 1, "alpha restored to 1 when disabled")
-  truthy(_G.ObjectiveTrackerFrame.Header:IsShown(), "Header restored when disabled")
+  truthy(_G.ObjectiveTrackerFrame.Header.MinimizeButton.mouseEnabled, "header minimize button mouse restored")
 end)
 
 test("usable quest item button binds secure attributes out of combat and defers in combat", function()
@@ -237,20 +235,26 @@ test("usable quest item button binds secure attributes out of combat and defers 
 
   local itemBtn = mock.namedFrames["LizQuestItemButton1"]
   truthy(itemBtn, "secure item button created")
+  eq(itemBtn:GetParent(), _G.UIParent, "secure button parented to UIParent, not LizQuestTrackerFrame")
+  eq(itemBtn.point and itemBtn.point[2], _G.UIParent, "secure button anchored to UIParent, not quest row")
+  eq(#itemBtn.clickButtons, 1, "secure button registers single click direction")
+  eq(itemBtn.clickButtons[1], "AnyUp", "secure button registers AnyUp only")
   truthy(itemBtn:IsShown(), "item button shown for quest 22")
   eq(itemBtn:GetAttribute("type"), "item", "type attribute is item")
-  eq(itemBtn:GetAttribute("item"), "|cff0070dd|Hitem:4942|h[Goretusk Spice]|h|r", "item attribute set")
+  eq(itemBtn:GetAttribute("item"), "item:4942", "item attribute uses canonical item:<id>")
 
-  -- Refresh during combat must not throw on SecureActionButtonTemplate:SetAttribute
+  -- Refresh during combat must not throw on SecureActionButtonTemplate:SetAttribute or lock tracker rows
   mock.inCombat = true
   mock.specialItems[2] = nil
   ns.RefreshNow()
   truthy(itemBtn:IsShown(), "secure button untouched during combat")
 
-  -- Leaving combat flushes the deferred secure update
+  -- Leaving combat flushes the deferred secure update and clears stale attributes
   mock.inCombat = false
   mock.fireEvent("PLAYER_REGEN_ENABLED")
   falsy(itemBtn:IsShown(), "secure button hidden once combat ends")
+  eq(itemBtn:GetAttribute("type"), nil, "type attribute cleared when hidden")
+  eq(itemBtn:GetAttribute("item"), nil, "item attribute cleared when hidden")
 end)
 
 test("empty zone auto-hide and collapsed header states", function()

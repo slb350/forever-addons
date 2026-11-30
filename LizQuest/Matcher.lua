@@ -342,7 +342,7 @@ local function readQuestTimer(questID, timerMap, now, isFailed)
 end
 
 local function resolveQuestLevel(questID, info)
-  local level = info and safeNumber(info.level) or nil
+  local level = info and (safeNumber(info.level) or safeNumber(info.difficultyLevel)) or nil
   if level and level > 0 then
     return level
   end
@@ -377,10 +377,13 @@ local function isQuestElite(questID, info)
   return false
 end
 
-local function buildQuestEntry(questID, logIndex, title, info, headerTitle, loc, isPinned, matchReason, timer)
+local function buildQuestEntry(questID, logIndex, title, info, headerTitle, loc, isPinned, matchReason, timer, isFailed, preloadedObjectives)
   local isComplete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(questID) == true or false
-  local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questID) == true or false
-  local objectives = readQuestObjectives(questID)
+  local failed = isFailed
+  if failed == nil then
+    failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questID) == true or false
+  end
+  local objectives = preloadedObjectives or readQuestObjectives(questID)
   local normHeader = normalizeZoneName(headerTitle)
   local headerMatchesZone = normHeader ~= nil and loc.nameSet[normHeader] == true
   local originTag = nil
@@ -397,12 +400,12 @@ local function buildQuestEntry(questID, logIndex, title, info, headerTitle, loc,
     headerTitle = headerTitle,
     originTag = originTag,
     isComplete = isComplete,
-    isFailed = isFailed,
+    isFailed = failed,
     isPinned = isPinned == true,
     matchReason = matchReason,
     objectives = objectives,
     specialItem = readSpecialItem(logIndex, isComplete),
-    timer = isFailed and nil or timer,
+    timer = failed and nil or timer,
   }
 end
 
@@ -438,6 +441,7 @@ function Matcher.CollectQuests(pinnedSet)
           local normHeader = normalizeZoneName(currentHeader)
           local headerMatches = normHeader ~= nil and loc.nameSet[normHeader] == true
           local matchReason = nil
+          local preloadedObjectives = nil
 
           if loc.isDungeon then
             if headerMatches then
@@ -450,6 +454,7 @@ function Matcher.CollectQuests(pinnedSet)
               local objs = readQuestObjectives(qid)
               if objectivesMentionZone(objs, loc.nameSet) then
                 matchReason = "dungeon_objective"
+                preloadedObjectives = objs
               end
             end
           else
@@ -476,7 +481,9 @@ function Matcher.CollectQuests(pinnedSet)
               loc,
               isPinned,
               matchReason,
-              timer
+              timer,
+              isFailed,
+              preloadedObjectives
             )
             activeQuests[#activeQuests + 1] = entry
             allMatchedIDs[qid] = true
@@ -490,7 +497,9 @@ function Matcher.CollectQuests(pinnedSet)
               loc,
               true,
               "pinned",
-              timer
+              timer,
+              isFailed,
+              preloadedObjectives
             )
             pinnedQuests[#pinnedQuests + 1] = entry
             allMatchedIDs[qid] = true
@@ -545,7 +554,7 @@ function Matcher.CollectQuests(pinnedSet)
     end
     local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(qid) == true or false
     local timer = readQuestTimer(qid, timerMap, now, isFailed)
-    local entry = buildQuestEntry(qid, logIdx, title, qInfo, headerTitle, loc, pinnedSet[qid] == true, item.reason, timer)
+    local entry = buildQuestEntry(qid, logIdx, title, qInfo, headerTitle, loc, pinnedSet[qid] == true, item.reason, timer, isFailed)
     if item.reason == "pinned" then
       pinnedQuests[#pinnedQuests + 1] = entry
     else
