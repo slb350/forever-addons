@@ -2,7 +2,7 @@
 ## Title: HealerAlert
 ## Notes: Auto-warns party under 20% mana, shows a personal icon when a Paladin tank lacks Righteous Fury, and tracks Paladin Holy Shield talent/usage and Warrior Shield Block across fights.
 ## Author: Steve
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: HealerAlertDB
 
 Data.lua

@@ -269,40 +269,60 @@ function Data.CheckDamageMeterHolyShield(guid, shortName, inCombat)
   return false, true
 end
 
+function Data.IsGroupUnit(unit)
+  local u = Data.SafeString(unit)
+  if not u then
+    return false
+  end
+  return u == "player" or u:match("^party%d+$") ~= nil or u:match("^raid%d+$") ~= nil
+end
+
 -- Scans helpful buffs on unit. Returns (hasRF, hasHolyShield, hasShieldBlock, readable, restricted, activeInstances)
 function Data.ScanUnitBuffs(unit)
   if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
     return false, false, false, false, false, {}
   end
+  if C_Secrets and C_Secrets.ShouldAurasBeSecret and Data.SafeBool(C_Secrets.ShouldAurasBeSecret()) then
+    return false, false, false, false, true, {}
+  end
 
   local hasRF, hasHS, hasSB = false, false, false
   local sawAnySecret, sawAnyReadable = false, false
   local instances = {}
+  local checkIndexSecret = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret or nil
 
   for i = 1, 40 do
-    local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
-    if not aura then
-      break
-    end
-    if Data.IsSecret(aura) then
+    if checkIndexSecret and Data.SafeBool(checkIndexSecret(unit, i, "HELPFUL")) then
       sawAnySecret = true
     else
-      local sid = Data.SafeNumber(aura.spellId)
-      local name = Data.SafeString(aura.name)
-      if sid or name then
-        sawAnyReadable = true
-        local instID = Data.SafeNumber(aura.auraInstanceID) or i
-        if Data.IsRighteousFurySpell(sid, name) then
-          hasRF = true
-        elseif Data.IsHolyShieldSpell(sid, name) then
-          hasHS = true
-          instances["hs:" .. tostring(instID)] = true
-        elseif Data.IsShieldBlockSpell(sid, name) then
-          hasSB = true
-          instances["sb:" .. tostring(instID)] = true
-        end
-      elseif Data.IsSecret(aura.spellId) or Data.IsSecret(aura.name) then
+      local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+      if not ok then
         sawAnySecret = true
+        break
+      end
+      if not aura then
+        break
+      end
+      if Data.IsSecret(aura) then
+        sawAnySecret = true
+      else
+        local sid = Data.SafeNumber(aura.spellId)
+        local name = Data.SafeString(aura.name)
+        if sid or name then
+          sawAnyReadable = true
+          local instID = Data.SafeNumber(aura.auraInstanceID) or i
+          if Data.IsRighteousFurySpell(sid, name) then
+            hasRF = true
+          elseif Data.IsHolyShieldSpell(sid, name) then
+            hasHS = true
+            instances["hs:" .. tostring(instID)] = true
+          elseif Data.IsShieldBlockSpell(sid, name) then
+            hasSB = true
+            instances["sb:" .. tostring(instID)] = true
+          end
+        elseif Data.IsSecret(aura.spellId) or Data.IsSecret(aura.name) then
+          sawAnySecret = true
+        end
       end
     end
   end

@@ -301,3 +301,39 @@ test("slash commands toggle test preview and manual tank override", function()
   SlashCmdList.HEALERALERT("stop")
   eq(#ns.Display.GetActiveAlerts(), 0, "stop clears test mode")
 end)
+
+test("ignores nameplate/non-group units and handles secret auras without throwing", function()
+  local ns = freshAddon(function()
+    setupPartyWithPaladinTank({ { spellId = 25780 } })
+    mock.units.nameplate1 = { name = "Scarlet Defender", class = "PALADIN", guid = "Creature-1", level = 35 }
+    mock.throwAuraUnits.nameplate1 = true
+  end)
+
+  mock.auraQueryLog = {}
+  mock.fireEvent("UNIT_AURA", "nameplate1")
+  mock.fireEvent("UNIT_SPELLCAST_SUCCEEDED", "nameplate1", "c1", 25780)
+  eq(#mock.auraQueryLog, 0, "never queries GetAuraDataByIndex for nameplate1")
+  eq(ns.TankTracker.GetRecord("Creature-1"), nil, "never creates tank record for nameplate mob")
+
+  -- Global C_Secrets.ShouldAurasBeSecret skips GetAuraDataByIndex cleanly
+  mock.aurasSecret = true
+  mock.throwAuraUnits.party1 = true
+  local _, _, _, readable, restricted = ns.Data.ScanUnitBuffs("party1")
+  falsy(readable, "unreadable when ShouldAurasBeSecret is true")
+  truthy(restricted, "marked restricted when ShouldAurasBeSecret is true")
+  eq(#mock.auraQueryLog, 0, "never called GetAuraDataByIndex when ShouldAurasBeSecret is true")
+
+  -- Per-unit ShouldUnitAuraIndexBeSecret skips GetAuraDataByIndex cleanly
+  mock.aurasSecret = false
+  mock.secretAuraUnits.party1 = true
+  _, _, _, readable, restricted = ns.Data.ScanUnitBuffs("party1")
+  falsy(readable, "unreadable when unit aura index is secret")
+  truthy(restricted, "marked restricted when unit aura index is secret")
+  eq(#mock.auraQueryLog, 0, "never called GetAuraDataByIndex when index is secret")
+
+  -- Fallback pcall prevents unhandled Lua error if GetAuraDataByIndex still throws
+  mock.secretAuraUnits.party1 = false
+  _, _, _, readable, restricted = ns.Data.ScanUnitBuffs("party1")
+  falsy(readable, "unreadable if GetAuraDataByIndex throws")
+  truthy(restricted, "marked restricted if GetAuraDataByIndex throws")
+end)

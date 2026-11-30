@@ -167,7 +167,7 @@ function TankTracker.OnCombatStart(now)
 end
 
 function TankTracker.OnUnitSpellcastSucceeded(unit, spellID)
-  if not unit or not (UnitExists and ns.Data.SafeBool(UnitExists(unit))) then
+  if not ns.Data.IsGroupUnit(unit) or not (UnitExists and ns.Data.SafeBool(UnitExists(unit))) then
     return false
   end
   local guid = UnitGUID and ns.Data.SafeString(UnitGUID(unit))
@@ -217,7 +217,7 @@ function TankTracker.OnUnitSpellcastSucceeded(unit, spellID)
 end
 
 function TankTracker.OnUnitAura(unit)
-  if not unit or not (UnitExists and ns.Data.SafeBool(UnitExists(unit))) then
+  if not ns.Data.IsGroupUnit(unit) or not (UnitExists and ns.Data.SafeBool(UnitExists(unit))) then
     return false
   end
   local cls = ns.Data.GetUnitClass(unit)

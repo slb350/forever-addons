@@ -156,6 +156,10 @@ function mock.reset()
   mock.damageMeterAvailable = true
   mock.damageMeterSession = nil
   mock.damageMeterSources = {}
+  mock.aurasSecret = false
+  mock.secretAuraUnits = {}
+  mock.throwAuraUnits = {}
+  mock.auraQueryLog = {}
   mock.timers = {}
   mock.settings = {}
   mock.spellNames = {
@@ -357,8 +361,20 @@ function mock.reset()
   }
   _G.SendChatMessage = _G.C_ChatInfo.SendChatMessage
 
+  _G.C_Secrets = {
+    ShouldAurasBeSecret = function()
+      return mock.aurasSecret == true
+    end,
+    ShouldUnitAuraIndexBeSecret = function(u)
+      return mock.secretAuraUnits[u] == true
+    end,
+  }
   _G.C_UnitAuras = {
     GetAuraDataByIndex = function(u, idx)
+      mock.auraQueryLog[#mock.auraQueryLog + 1] = u
+      if mock.throwAuraUnits[u] then
+        error("GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by 'HealerAlert'")
+      end
       local info = mock.units[u]
       if not info or not info.buffs then
         return nil

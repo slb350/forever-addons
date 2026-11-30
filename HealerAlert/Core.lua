@@ -402,14 +402,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   end
 
   if event == "UNIT_SPELLCAST_SUCCEEDED" then
-    if ns.TankTracker.OnUnitSpellcastSucceeded(arg1, arg3) then
+    if ns.Data.IsGroupUnit(arg1) and ns.TankTracker.OnUnitSpellcastSucceeded(arg1, arg3) then
       ns.Evaluate()
     end
     return
   end
 
   if event == "UNIT_AURA" then
-    if ns.TankTracker.OnUnitAura(arg1) then
+    if ns.Data.IsGroupUnit(arg1) and ns.TankTracker.OnUnitAura(arg1) then
       ns.Evaluate()
     end
     return

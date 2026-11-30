@@ -38,6 +38,7 @@ globals = {
   "C_ChatInfo",
   "C_SocialRestrictions",
   "C_UnitAuras",
+  "C_Secrets",
   "C_Spell",
   "C_Item",
   "C_Traits",
