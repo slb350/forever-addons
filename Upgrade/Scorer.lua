@@ -1,0 +1,454 @@
+local _, ns = ...
+
+local Scorer = {}
+ns.Scorer = Scorer
+
+local EQUIP_LOC_SLOTS = {
+  INVTYPE_HEAD = { 1 },
+  INVTYPE_NECK = { 2 },
+  INVTYPE_SHOULDER = { 3 },
+  INVTYPE_CHEST = { 5 },
+  INVTYPE_ROBE = { 5 },
+  INVTYPE_WAIST = { 6 },
+  INVTYPE_LEGS = { 7 },
+  INVTYPE_FEET = { 8 },
+  INVTYPE_WRIST = { 9 },
+  INVTYPE_HAND = { 10 },
+  INVTYPE_FINGER = { 11, 12 },
+  INVTYPE_TRINKET = { 13, 14 },
+  INVTYPE_CLOAK = { 15 },
+  INVTYPE_WEAPON = { 16, 17 },
+  INVTYPE_SHIELD = { 17 },
+  INVTYPE_2HWEAPON = { 16 },
+  INVTYPE_WEAPONMAINHAND = { 16 },
+  INVTYPE_WEAPONOFFHAND = { 17 },
+  INVTYPE_HOLDABLE = { 17 },
+  INVTYPE_RANGED = { 18 },
+  INVTYPE_RANGEDRIGHT = { 18 },
+  INVTYPE_THROWN = { 18 },
+  INVTYPE_RELIC = { 18 },
+}
+
+local CLASS_DISPLAY_NAME = {
+  WARRIOR = "warrior",
+  PALADIN = "paladin",
+  HUNTER = "hunter",
+  ROGUE = "rogue",
+  PRIEST = "priest",
+  SHAMAN = "shaman",
+  MAGE = "mage",
+  WARLOCK = "warlock",
+  DRUID = "druid",
+}
+
+local ITEM_CLASS_WEAPON = 2
+local ITEM_CLASS_ARMOR = 4
+local ARMOR_SHIELD = 6
+local ARMOR_LIBRAM = 7
+local ARMOR_IDOL = 8
+local ARMOR_TOTEM = 9
+
+-- Checks whether the player's class can equip this item.
+-- Returns usable (bool), usableAt40 (bool).
+function Scorer.CheckUsability(item, classFile, level)
+  if not item then
+    return false, false
+  end
+
+  -- Check tooltip class restriction ("Classes: Warrior, Paladin")
+  if item.classRestriction then
+    local expected = CLASS_DISPLAY_NAME[classFile]
+    local lowerRestr = strlower and strlower(item.classRestriction) or string.lower(item.classRestriction)
+    if expected and not lowerRestr:find(expected, 1, true) then
+      return false, false
+    end
+  end
+
+  local prof = ns.Weights.CLASS_PROFICIENCY[classFile]
+  if not prof then
+    return true, false
+  end
+
+  if item.classID == ITEM_CLASS_ARMOR then
+    local sc = item.subClassID or 0
+    -- Generic jewelry/cloaks/offhand frills (0) or cosmetic (5) are always usable
+    if sc == 0 or sc == 5 then
+      return true, false
+    elseif sc == ARMOR_SHIELD then
+      return prof.shield == true, false
+    elseif sc == ARMOR_LIBRAM or sc == ARMOR_IDOL or sc == ARMOR_TOTEM then
+      return prof.relic == sc, false
+    elseif sc >= 1 and sc <= 4 then
+      if sc > prof.maxArmor then
+        return false, false
+      end
+      if (level or 60) < 40 and sc > prof.pre40Armor then
+        return true, true
+      end
+      return true, false
+    end
+  elseif item.classID == ITEM_CLASS_WEAPON then
+    local sc = item.subClassID or -1
+    if sc == 20 then -- Fishing pole
+      return false, false
+    end
+    return prof.weapons[sc] == true, false
+  end
+
+  return true, false
+end
+
+-- Scores a parsed item with effective weights.
+-- slotRole: "mh" | "oh" | nil (only affects weapon DPS/Speed weighting).
+-- Returns totalScore, statContributionsTable.
+function Scorer.ScoreItem(item, spec, effWeights, slotRole)
+  if not item or not item.stats or not effWeights then
+    return 0, {}
+  end
+
+  local stats = item.stats
+  local total = 0
+  local contribs = {}
+
+  local function addContrib(key, val, weight)
+    if not val or val == 0 or not weight or weight == 0 then
+      return
+    end
+    local pts = val * weight
+    total = total + pts
+    contribs[key] = (contribs[key] or 0) + pts
+  end
+
+  -- Handle SP / HEAL cleanly without double-counting:
+  local sp = stats.SP or 0
+  local heal = stats.HEAL or 0
+  if spec and spec.role == "healer" then
+    local effectiveHeal = math.max(heal, sp)
+    addContrib("HEAL", effectiveHeal, effWeights.HEAL or effWeights.SP or 0)
+  else
+    if sp > 0 then
+      addContrib("SP", sp, effWeights.SP or 0)
+    elseif heal > 0 then
+      -- WoW Forever: +Healing grants ~1/3 Spell Damage when no separate SP line exists.
+      addContrib("SP", heal * 0.33, effWeights.SP or 0)
+    end
+  end
+
+  for statKey, val in pairs(stats) do
+    if statKey ~= "SP" and statKey ~= "HEAL" and val ~= 0 then
+      local w = effWeights[statKey]
+      if w and w ~= 0 then
+        if statKey == "DPS" then
+          if slotRole == "oh" then
+            w = w * (spec and spec.ohDpsMult or 0.5)
+          end
+          addContrib(statKey, val, w)
+        elseif statKey == "SPEED" then
+          -- Only reward slower weapon speed on MH / 2H for specs that prefer slow weapons.
+          if slotRole ~= "oh" and spec and spec.prefersSlowMH and (stats.DPS or 0) > 0 then
+            -- Center around 2.6 speed so slower weapons get positive bonus, fast weapons slight penalty.
+            addContrib(statKey, val - 2.6, w)
+          end
+        else
+          addContrib(statKey, val, w)
+        end
+      end
+    end
+  end
+
+  return total, contribs
+end
+
+local function parseEquippedSlot(slotID, ignoreEnchants)
+  if not GetInventoryItemLink then
+    return nil
+  end
+  local link = GetInventoryItemLink("player", slotID)
+  if not link then
+    return nil
+  end
+  return ns.Parser.ParseItem(link, nil, ignoreEnchants)
+end
+
+local function buildTopDeltas(item, equippedItems, effWeights, spec)
+  local deltas = {}
+  local allKeys = {}
+
+  local function collect(it, sign)
+    if not it or not it.stats then return end
+    for k, v in pairs(it.stats) do
+      if v ~= 0 and k ~= "SPEED" then
+        allKeys[k] = (allKeys[k] or 0) + v * sign
+      end
+    end
+  end
+
+  collect(item, 1)
+  for _, eq in ipairs(equippedItems) do
+    collect(eq, -1)
+  end
+
+  for k, diff in pairs(allKeys) do
+    if math.abs(diff) >= 0.05 then
+      local w = effWeights[k] or 0
+      if k == "HEAL" and spec and spec.role ~= "healer" then
+        w = (effWeights.SP or 0) * 0.33
+      end
+      local impact = math.abs(diff * w)
+      if impact > 0.05 then
+        deltas[#deltas + 1] = { key = k, diff = diff, impact = impact }
+      end
+    end
+  end
+
+  table.sort(deltas, function(a, b)
+    return a.impact > b.impact
+  end)
+
+  local top = {}
+  for i = 1, math.min(#deltas, 3) do
+    top[i] = deltas[i]
+  end
+  return top
+end
+
+-- Evaluates a hovered item against the player's currently equipped gear for their active spec.
+function Scorer.Evaluate(itemLink, tooltipLines, isEquippedTooltip)
+  local db = ns.db or {}
+  local ignoreEnchants = db.ignoreEnchants ~= false
+  local item = ns.Parser.ParseItem(itemLink, tooltipLines, ignoreEnchants)
+  if not item then
+    return nil
+  end
+
+  local slots = EQUIP_LOC_SLOTS[item.equipLoc]
+  if not slots then
+    return nil
+  end
+
+  local specState = ns.Spec.GetCurrent()
+  local spec = specState.spec
+  if not spec then
+    return nil
+  end
+
+  local usable, usableAt40 = Scorer.CheckUsability(item, specState.classFile, specState.level)
+  if not usable then
+    return {
+      status = "unusable",
+      spec = spec,
+      specState = specState,
+      item = item,
+    }
+  end
+
+  local mode = ns.Spec.GetMode(specState.level)
+  local liveCaps = (mode == "raid" and db.respectCaps ~= false) and ns.Spec.GetLiveCaps(spec) or nil
+  local effWeights = ns.Weights.GetEffectiveWeights(spec, mode, liveCaps, db.respectCaps ~= false)
+  local L = ns.L
+
+  -- Determine target slot comparison
+  local hoveredScore
+  local equippedScore = 0
+  local equippedItems = {}
+  local slotNote = nil
+  local isEmptySlot = false
+  local isSameEquipped = false
+
+  local loc = item.equipLoc
+
+  if loc == "INVTYPE_FINGER" or loc == "INVTYPE_TRINKET" then
+    local s1, s2 = slots[1], slots[2]
+    local eq1 = parseEquippedSlot(s1, ignoreEnchants)
+    local eq2 = parseEquippedSlot(s2, ignoreEnchants)
+    hoveredScore = Scorer.ScoreItem(item, spec, effWeights)
+
+    if isEquippedTooltip then
+      isSameEquipped = true
+      equippedScore = hoveredScore
+    elseif not eq1 then
+      isEmptySlot = true
+      slotNote = (loc == "INVTYPE_FINGER") and L.SLOT_RING_1 or L.SLOT_TRINKET_1
+    elseif not eq2 then
+      isEmptySlot = true
+      slotNote = (loc == "INVTYPE_FINGER") and L.SLOT_RING_2 or L.SLOT_TRINKET_2
+    else
+      local sc1 = Scorer.ScoreItem(eq1, spec, effWeights)
+      local sc2 = Scorer.ScoreItem(eq2, spec, effWeights)
+      if sc1 <= sc2 then
+        equippedScore = sc1
+        equippedItems = { eq1 }
+        slotNote = (loc == "INVTYPE_FINGER") and L.SLOT_RING_1 or L.SLOT_TRINKET_1
+        isSameEquipped = (eq1.itemLink == item.itemLink)
+      else
+        equippedScore = sc2
+        equippedItems = { eq2 }
+        slotNote = (loc == "INVTYPE_FINGER") and L.SLOT_RING_2 or L.SLOT_TRINKET_2
+        isSameEquipped = (eq2.itemLink == item.itemLink)
+      end
+    end
+  elseif loc == "INVTYPE_2HWEAPON" then
+    local mh = parseEquippedSlot(16, ignoreEnchants)
+    local oh = parseEquippedSlot(17, ignoreEnchants)
+    hoveredScore = Scorer.ScoreItem(item, spec, effWeights, "mh")
+
+    if isEquippedTooltip or (mh and mh.itemLink == item.itemLink) then
+      isSameEquipped = true
+      equippedScore = hoveredScore
+    elseif not mh and not oh then
+      isEmptySlot = true
+    else
+      if mh then
+        equippedScore = equippedScore + Scorer.ScoreItem(mh, spec, effWeights, "mh")
+        equippedItems[#equippedItems + 1] = mh
+      end
+      if oh then
+        equippedScore = equippedScore + Scorer.ScoreItem(oh, spec, effWeights, "oh")
+        equippedItems[#equippedItems + 1] = oh
+        slotNote = L.SLOT_BOTH_HANDS
+      end
+    end
+  elseif loc == "INVTYPE_WEAPON" then
+    local mh = parseEquippedSlot(16, ignoreEnchants)
+    local oh = parseEquippedSlot(17, ignoreEnchants)
+    local mhScore = Scorer.ScoreItem(item, spec, effWeights, "mh")
+
+    if isEquippedTooltip then
+      isSameEquipped = true
+      hoveredScore = mhScore
+      equippedScore = mhScore
+    elseif mh and mh.equipLoc == "INVTYPE_2HWEAPON" then
+      hoveredScore = mhScore
+      equippedScore = Scorer.ScoreItem(mh, spec, effWeights, "mh")
+      equippedItems = { mh }
+      slotNote = L.SLOT_TWO_HAND
+    elseif spec.dualWield then
+      local ohScore = Scorer.ScoreItem(item, spec, effWeights, "oh")
+      if not mh then
+        hoveredScore = mhScore
+        isEmptySlot = true
+        slotNote = L.SLOT_MAIN_HAND
+      elseif not oh then
+        hoveredScore = ohScore
+        isEmptySlot = true
+        slotNote = L.SLOT_OFF_HAND
+      else
+        local eqMhScore = Scorer.ScoreItem(mh, spec, effWeights, "mh")
+        local eqOhScore = Scorer.ScoreItem(oh, spec, effWeights, "oh")
+        local mhDelta = mhScore - eqMhScore
+        local ohDelta = ohScore - eqOhScore
+        if mhDelta >= ohDelta then
+          hoveredScore = mhScore
+          equippedScore = eqMhScore
+          equippedItems = { mh }
+          slotNote = L.SLOT_MAIN_HAND
+          isSameEquipped = (mh.itemLink == item.itemLink)
+        else
+          hoveredScore = ohScore
+          equippedScore = eqOhScore
+          equippedItems = { oh }
+          slotNote = L.SLOT_OFF_HAND
+          isSameEquipped = (oh.itemLink == item.itemLink)
+        end
+      end
+    else
+      hoveredScore = mhScore
+      if not mh then
+        isEmptySlot = true
+      else
+        equippedScore = Scorer.ScoreItem(mh, spec, effWeights, "mh")
+        equippedItems = { mh }
+        isSameEquipped = (mh.itemLink == item.itemLink)
+      end
+    end
+  elseif loc == "INVTYPE_WEAPONOFFHAND" or loc == "INVTYPE_SHIELD" or loc == "INVTYPE_HOLDABLE" then
+    local mh = parseEquippedSlot(16, ignoreEnchants)
+    local oh = parseEquippedSlot(17, ignoreEnchants)
+    local role = (loc == "INVTYPE_WEAPONOFFHAND") and "oh" or nil
+    hoveredScore = Scorer.ScoreItem(item, spec, effWeights, role)
+
+    if isEquippedTooltip or (oh and oh.itemLink == item.itemLink) then
+      isSameEquipped = true
+      equippedScore = hoveredScore
+    elseif mh and mh.equipLoc == "INVTYPE_2HWEAPON" then
+      equippedScore = Scorer.ScoreItem(mh, spec, effWeights, "mh")
+      equippedItems = { mh }
+      slotNote = L.SLOT_TWO_HAND
+    elseif not oh then
+      isEmptySlot = true
+    else
+      equippedScore = Scorer.ScoreItem(oh, spec, effWeights, role)
+      equippedItems = { oh }
+    end
+  else
+    -- Single standard slot (including INVTYPE_WEAPONMAINHAND and Ranged/Relic)
+    local slotID = slots[1]
+    local eq = parseEquippedSlot(slotID, ignoreEnchants)
+    local role = (slotID == 16) and "mh" or nil
+    hoveredScore = Scorer.ScoreItem(item, spec, effWeights, role)
+
+    if isEquippedTooltip or (eq and eq.itemLink == item.itemLink) then
+      isSameEquipped = true
+      equippedScore = hoveredScore
+    elseif not eq then
+      isEmptySlot = true
+    else
+      equippedScore = Scorer.ScoreItem(eq, spec, effWeights, role)
+      equippedItems = { eq }
+      if slotID == 16 and eq.equipLoc == "INVTYPE_2HWEAPON" then
+        slotNote = L.SLOT_TWO_HAND
+      end
+    end
+  end
+
+  local status
+  local pctDiff = 0
+  local delta = hoveredScore - equippedScore
+  local threshold = db.sidegradeThreshold or 1.0
+
+  if isSameEquipped then
+    status = "equipped"
+  elseif hoveredScore <= 0.01 and item.hasUnscoredEffect then
+    status = "unscored"
+  elseif isEmptySlot then
+    status = (hoveredScore > 0.01) and "empty" or "sidegrade"
+  elseif equippedScore <= 0.01 then
+    if hoveredScore > 0.01 then
+      status = "upgrade"
+      pctDiff = 100
+    else
+      status = "sidegrade"
+      pctDiff = 0
+    end
+  else
+    pctDiff = (delta / equippedScore) * 100
+    if pctDiff > threshold then
+      status = "upgrade"
+    elseif pctDiff < -threshold then
+      status = "downgrade"
+    else
+      status = "sidegrade"
+    end
+  end
+
+  local breakdown = nil
+  if not isSameEquipped then
+    breakdown = buildTopDeltas(item, equippedItems, effWeights, spec)
+  end
+
+  return {
+    status = status,
+    pctDiff = pctDiff,
+    score = hoveredScore,
+    equippedScore = equippedScore,
+    delta = delta,
+    spec = spec,
+    specState = specState,
+    mode = mode,
+    slotNote = slotNote,
+    usableAt40 = usableAt40,
+    hasUnscoredEffect = item.hasUnscoredEffect,
+    breakdown = breakdown,
+    item = item,
+  }
+end
