@@ -392,3 +392,164 @@ test("Settings registration and slash commands work cleanly", function()
   ns.HandleSlash("weights")
   truthy(#mock.printed >= 2, "/upg weights prints weights")
 end)
+
+-- ============================================================================
+-- 5. HYBRID OFF-SPEC GEAR SET & QUICK MENU TESTS
+-- ============================================================================
+
+test("Hybrid Feral/Resto Druid switches to Resto and compares against Resto gear in bags", function()
+  local ns = freshAddon(function()
+    mock.playerClass = "DRUID"
+    mock.playerLevel = 38
+    mock.traitTrees = {
+      { treeID = 1, nodes = {} },
+      { treeID = 2, nodes = { { id = 1, ranks = 18, name = "Predatory Strikes" } } },
+      { treeID = 3, nodes = { { id = 2, ranks = 11, name = "Improved Rejuvenation" } } },
+    }
+  end)
+
+  local feralChest = "|Hitem:8001|h[Feral Leather Tunic]|h"
+  local bagRestoChest = "|Hitem:8002|h[Healing Vest]|h"
+  local dropRestoChest = "|Hitem:8003|h[Better Healing Robe]|h"
+
+  addItem(feralChest, { id = 8001, name = "Feral Leather Tunic", equipLoc = "INVTYPE_CHEST", classID = 4, subClassID = 2, stats = { ITEM_MOD_AGILITY_SHORT = 14, ITEM_MOD_STRENGTH_SHORT = 10 } })
+  addItem(bagRestoChest, { id = 8002, name = "Healing Vest", equipLoc = "INVTYPE_CHEST", classID = 4, subClassID = 2, stats = { ITEM_MOD_INTELLECT_SHORT = 10, ITEM_MOD_SPIRIT_SHORT = 10 } })
+  addItem(dropRestoChest, { id = 8003, name = "Better Healing Robe", equipLoc = "INVTYPE_ROBE", classID = 4, subClassID = 1, stats = { ITEM_MOD_INTELLECT_SHORT = 15, ITEM_MOD_SPIRIT_SHORT = 14 } })
+
+  mock.equipped[5] = feralChest
+  mock.bags[0] = { bagRestoChest }
+
+  -- Auto mode: Feral (Cat), compares vs equipped Feral chest -> healing robe is a downgrade
+  eq(ns.Spec.GetCurrent().spec.key, "feral_cat", "auto detects feral_cat")
+  local feralRes = ns.Scorer.Evaluate(dropRestoChest, nil, false)
+  eq(feralRes.status, "downgrade", "healing robe is downgrade for Feral")
+
+  -- Switch to Restoration via quick menu -> Smart mode compares against Resto chest in bags!
+  ns.Menu.SetSpecOverride("restoration")
+  local restoRes = ns.Scorer.Evaluate(dropRestoChest, nil, false)
+  eq(restoRes.baseKind, "owned", "smart mode uses owned (bags + equipped) for off-spec")
+  eq(restoRes.baseTag, "Bags", "baseTag is Bags")
+  eq(restoRes.status, "upgrade", "better healing robe beats bag healing vest")
+  eq(restoRes.slotNote, "Bag", "notes comparison vs Bag")
+  truthy(restoRes.pctDiff > 40 and restoRes.pctDiff < 60, "reasonable % upgrade vs Resto bag piece (not vs Feral chest)")
+
+  -- If the new robe is looted into bags too, hovering it shows best_owned with +% over old vest,
+  -- and hovering old vest shows downgrade vs Bag!
+  mock.bags[0] = { bagRestoChest, dropRestoChest }
+  mock.fireEvent("BAG_UPDATE_DELAYED")
+  local ownedNew = ns.Scorer.Evaluate(dropRestoChest, nil, false)
+  eq(ownedNew.status, "best_owned", "top owned Resto robe marked best_owned")
+  truthy(ownedNew.pctDiff > 40, "shows +% lead over #2 Resto robe")
+
+  local ownedOld = ns.Scorer.Evaluate(bagRestoChest, nil, false)
+  eq(ownedOld.status, "downgrade", "older Resto vest now shows downgrade vs new bag robe")
+end)
+
+test("Saved off-spec snapshot compares even when off-spec gear is moved to bank", function()
+  local ns = freshAddon(function()
+    mock.playerClass = "DRUID"
+    mock.playerLevel = 45
+    mock.traitTrees = {
+      { treeID = 1, nodes = {} },
+      { treeID = 2, nodes = { { id = 1, ranks = 25, name = "Predatory Strikes" } } },
+      { treeID = 3, nodes = { { id = 2, ranks = 11, name = "Improved Rejuvenation" } } },
+    }
+  end)
+
+  local savedRestoHelm = "|Hitem:8101|h[Saved Resto Helm]|h"
+  local feralHelm = "|Hitem:8102|h[Feral Helm]|h"
+  local worseHelm = "|Hitem:8103|h[Weak Resto Helm]|h"
+
+  addItem(savedRestoHelm, { id = 8101, name = "Saved Resto Helm", equipLoc = "INVTYPE_HEAD", classID = 4, subClassID = 2, stats = { ITEM_MOD_INTELLECT_SHORT = 20, ITEM_MOD_SPIRIT_SHORT = 15 } })
+  addItem(feralHelm, { id = 8102, name = "Feral Helm", equipLoc = "INVTYPE_HEAD", classID = 4, subClassID = 2, stats = { ITEM_MOD_AGILITY_SHORT = 20 } })
+  addItem(worseHelm, { id = 8103, name = "Weak Resto Helm", equipLoc = "INVTYPE_HEAD", classID = 4, subClassID = 2, stats = { ITEM_MOD_INTELLECT_SHORT = 10, ITEM_MOD_SPIRIT_SHORT = 8 } })
+
+  -- Equip Resto gear and save snapshot
+  mock.equipped[1] = savedRestoHelm
+  ns.HandleSlash("save resto")
+
+  -- Swap back to Feral gear and put Resto helm in bank (not in bags!)
+  mock.equipped[1] = feralHelm
+  mock.bags[0] = {}
+  mock.fireEvent("PLAYER_EQUIPMENT_CHANGED")
+
+  -- Switch to Restoration: Smart mode uses Saved Restoration set!
+  ns.Menu.SetSpecOverride("restoration")
+  local res = ns.Scorer.Evaluate(worseHelm, nil, false)
+  eq(res.baseKind, "saved", "uses saved Resto snapshot")
+  eq(res.baseTag, "Saved", "baseTag is Saved")
+  eq(res.status, "downgrade", "weak helm is downgrade vs saved Resto helm in bank")
+
+  -- Hovering the exact saved helm reports in_set
+  local sameRes = ns.Scorer.Evaluate(savedRestoHelm, nil, false)
+  eq(sameRes.status, "in_set", "same item in saved set reports in_set")
+end)
+
+test("Blizzard Equipment Manager set comparison works when selected", function()
+  local ns = freshAddon(function()
+    mock.playerClass = "DRUID"
+    mock.playerLevel = 60
+  end)
+
+  local setChest = "|Hitem:8201|h[Resto Tier Chest]|h"
+  local newChest = "|Hitem:8202|h[New Resto Chest]|h"
+  addItem(setChest, { id = 8201, name = "Resto Tier Chest", equipLoc = "INVTYPE_CHEST", classID = 4, subClassID = 2, stats = { ITEM_MOD_SPELL_HEALING_DONE_SHORT = 40 } })
+  addItem(newChest, { id = 8202, name = "New Resto Chest", equipLoc = "INVTYPE_CHEST", classID = 4, subClassID = 2, stats = { ITEM_MOD_SPELL_HEALING_DONE_SHORT = 60 } })
+
+  mock.bags[0] = { setChest }
+  mock.equipmentSets[1] = { name = "Healing", itemIDs = { [5] = 8201 } }
+
+  ns.Menu.SetSpecOverride("restoration")
+  ns.Menu.SetCompareSource("eqset:1")
+  local res = ns.Scorer.Evaluate(newChest, nil, false)
+  eq(res.baseKind, "eqset", "uses Blizzard Equipment Set")
+  eq(res.baseTag, "Healing", "tags with Equipment Set name")
+  eq(res.status, "upgrade", "beats Equipment Set chest")
+  near(res.pctDiff, 50.0, 0.5, "+50% upgrade over 40 Heal chest")
+end)
+
+test("Quick menu pill opens context menu, right-click toggles off-spec, and /upg menu hides/shows", function()
+  local ns = freshAddon(function()
+    mock.playerClass = "DRUID"
+    mock.playerLevel = 38
+    mock.traitTrees = {
+      { treeID = 1, nodes = {} },
+      { treeID = 2, nodes = { { id = 1, ranks = 18, name = "Predatory Strikes" } } },
+      { treeID = 3, nodes = {} },
+    }
+  end)
+
+  local pill = ns.Menu.GetFrame()
+  truthy(pill, "menu pill created")
+  truthy(pill:IsShown(), "pill shown by default")
+  truthy(pill.label:GetText():find("Feral %(Cat%)"), "pill shows auto spec")
+
+  -- Left click opens MenuUtil context menu
+  pill.scripts.OnClick(pill, "LeftButton")
+  truthy(mock.lastMenuItems and #mock.lastMenuItems > 5, "context menu populated")
+
+  -- Select Restoration from menu
+  local clickedResto = false
+  for _, entry in ipairs(mock.lastMenuItems) do
+    if entry.kind == "radio" and entry.text == "Restoration" then
+      entry.onClick()
+      clickedResto = true
+      break
+    end
+  end
+  truthy(clickedResto, "Restoration radio found and clicked")
+  eq(ns.Spec.GetCurrent().spec.key, "restoration", "switched to Restoration")
+  truthy(pill.label:GetText():find("Restoration %[Bags%]"), "pill shows Restoration [Bags]")
+
+  -- Right click toggles back to Auto (Feral Cat), second right click toggles back to Restoration!
+  pill.scripts.OnClick(pill, "RightButton")
+  eq(ns.Spec.GetCurrent().spec.key, "feral_cat", "right-click returned to Auto")
+  pill.scripts.OnClick(pill, "RightButton")
+  eq(ns.Spec.GetCurrent().spec.key, "restoration", "second right-click returned to Restoration")
+
+  -- /upg menu hides and shows pill
+  ns.HandleSlash("menu")
+  falsy(pill:IsShown(), "/upg menu hides pill")
+  _G.Upgrade_OnAddonCompartmentClick(nil, "LeftButton")
+  truthy(pill:IsShown(), "AddonCompartment click shows pill")
+end)

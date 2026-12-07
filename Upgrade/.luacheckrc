@@ -3,7 +3,9 @@ max_line_length = false
 globals = {
   -- WoW API
   "CreateFrame",
+  "UIParent",
   "GameTooltip",
+  "MenuUtil",
   "TooltipDataProcessor",
   "Enum",
   "Constants",
@@ -24,6 +26,8 @@ globals = {
   "GetExpertisePercent",
   "C_Item",
   "C_Spell",
+  "C_Container",
+  "C_EquipmentSet",
   "C_TooltipInfo",
   "C_Traits",
   "C_ClassTalents",
@@ -37,6 +41,7 @@ globals = {
   -- Addon globals
   "UpgradeDB",
   "UpgradeCharDB",
+  "Upgrade_OnAddonCompartmentClick",
   "SLASH_UPGRADE1",
   "SLASH_UPGRADE2",
   -- Test harness

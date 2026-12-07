@@ -25,11 +25,15 @@ function mock.reset()
 
   mock.items = {} -- [itemLink] = { id, name, ilvl, minLvl, equipLoc, classID, subClassID, stats, lines }
   mock.equipped = {} -- [slotID] = itemLink
+  mock.bags = {} -- [bagID] = { [slot] = itemLink }
+  mock.equipmentSets = {} -- [setID] = { name = "...", itemIDs = { [slotID] = itemID } }
+  mock.lastMenuItems = nil
   mock.spells = {} -- [spellID] = name
 
   _G.UpgradeDB = nil
   _G.UpgradeCharDB = nil
   _G.SlashCmdList = {}
+  _G.UIParent = {}
 
   _G.Enum = {
     TooltipDataType = { Item = 0 },
@@ -86,14 +90,101 @@ function mock.reset()
     return mock.equipped[slotID]
   end
 
-  _G.CreateFrame = function()
-    local f = { events = {}, scripts = {} }
+  _G.CreateFrame = function(_, name)
+    local f = { name = name, events = {}, scripts = {}, shown = true, width = 100, height = 24 }
     function f:RegisterEvent(ev) self.events[ev] = true end
     function f:UnregisterEvent(ev) self.events[ev] = nil end
-    function f:SetScript(name, fn) self.scripts[name] = fn end
+    function f:SetScript(evName, fn) self.scripts[evName] = fn end
+    function f:SetSize(w, h) self.width = w; self.height = h end
+    function f:SetWidth(w) self.width = w end
+    function f:SetHeight(h) self.height = h end
+    f.SetFrameStrata = function() end
+    f.SetClampedToScreen = function() end
+    f.EnableMouse = function() end
+    f.SetMovable = function() end
+    f.RegisterForClicks = function() end
+    f.RegisterForDrag = function() end
+    function f:SetPoint(p, _, rp, x, y) self.point = { p, rp, x, y } end
+    function f:GetPoint()
+      if self.point then return self.point[1], nil, self.point[2], self.point[3], self.point[4] end
+    end
+    function f:Show() self.shown = true end
+    function f:Hide() self.shown = false end
+    function f:IsShown() return self.shown end
+    f.StartMoving = function() end
+    f.StopMovingOrSizing = function() end
+    f.CreateTexture = function()
+      return {
+        SetAllPoints = function() end,
+        SetColorTexture = function() end,
+        SetPoint = function() end,
+        SetWidth = function() end,
+        SetHeight = function() end,
+      }
+    end
+    f.CreateFontString = function()
+      local fs = { text = "" }
+      fs.SetPoint = function() end
+      function fs:SetText(t) self.text = t end
+      function fs:GetText() return self.text end
+      fs.SetTextColor = function() end
+      function fs:GetStringWidth() return #self.text * 6 end
+      return fs
+    end
     mock.frames[#mock.frames + 1] = f
     return f
   end
+
+  _G.C_Container = {
+    GetContainerNumSlots = function(bag)
+      local b = mock.bags[bag]
+      return b and #b or 0
+    end,
+    GetContainerItemLink = function(bag, slot)
+      local b = mock.bags[bag]
+      return b and b[slot] or nil
+    end,
+  }
+
+  _G.C_EquipmentSet = {
+    GetEquipmentSetIDs = function()
+      local ids = {}
+      for id in pairs(mock.equipmentSets) do
+        ids[#ids + 1] = id
+      end
+      table.sort(ids)
+      return ids
+    end,
+    GetEquipmentSetInfo = function(setID)
+      local s = mock.equipmentSets[setID]
+      if not s then return nil end
+      return s.name, 12345, setID, false, 1, 0, 1, 0, 0
+    end,
+    GetItemIDs = function(setID)
+      local s = mock.equipmentSets[setID]
+      return s and s.itemIDs or nil
+    end,
+  }
+
+  _G.MenuUtil = {
+    CreateContextMenu = function(_, generator)
+      local entries = {}
+      local desc = {}
+      desc.CreateTitle = function(_, text) entries[#entries + 1] = { kind = "title", text = text } end
+      desc.CreateDivider = function() entries[#entries + 1] = { kind = "divider" } end
+      desc.CreateRadio = function(_, text, isSel, onClick)
+        entries[#entries + 1] = { kind = "radio", text = text, isSelected = isSel, onClick = onClick }
+      end
+      desc.CreateCheckbox = function(_, text, isSel, onClick)
+        entries[#entries + 1] = { kind = "checkbox", text = text, isSelected = isSel, onClick = onClick }
+      end
+      desc.CreateButton = function(_, text, onClick)
+        entries[#entries + 1] = { kind = "button", text = text, onClick = onClick }
+      end
+      generator(nil, desc)
+      mock.lastMenuItems = entries
+    end,
+  }
 
   _G.C_Spell = {
     GetSpellInfo = function(spellID)

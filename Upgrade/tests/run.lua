@@ -15,8 +15,10 @@ local function loadAddon()
     "Weights.lua",
     "Spec.lua",
     "Parser.lua",
+    "GearSet.lua",
     "Scorer.lua",
     "Tooltip.lua",
+    "Menu.lua",
     "Core.lua",
     "Options.lua",
   }

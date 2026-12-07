@@ -1,16 +1,19 @@
 ## Interface: 16001
 ## Title: Upgrade?
-## Notes: Scores hovered items against your equipped gear using WoW Forever stat weights matched to your active talents.
+## Notes: Scores hovered items against your equipped gear, bags, or saved off-spec sets using WoW Forever stat weights matched to your talents.
 ## Author: Steve
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: UpgradeDB
 ## SavedVariablesPerCharacter: UpgradeCharDB
+## AddonCompartmentFunc: Upgrade_OnAddonCompartmentClick
 
 Locale.lua
 Weights.lua
 Spec.lua
 Parser.lua
+GearSet.lua
 Scorer.lua
 Tooltip.lua
+Menu.lua
 Core.lua
 Options.lua

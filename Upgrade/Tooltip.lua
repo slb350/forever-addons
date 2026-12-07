@@ -14,6 +14,8 @@ local COLORS = {
   unusable = { 0.62, 0.62, 0.62 },
   unscored = { 0.45, 0.85, 1.00 },
   equipped = { 0.72, 0.72, 0.72 },
+  in_set = { 0.45, 0.85, 1.00 },
+  best_owned = { 0.35, 0.92, 0.75 },
   detail = { 0.78, 0.78, 0.78 },
 }
 
@@ -121,6 +123,9 @@ function Tooltip.RenderResult(tooltip, result)
   end
 
   local specLabel = result.spec and result.spec.label or ""
+  if result.baseTag then
+    specLabel = specLabel .. " | " .. result.baseTag
+  end
   if result.usableAt40 then
     specLabel = specLabel .. " - " .. L.TIP_UNUSABLE_LEVEL40
   end
@@ -137,6 +142,14 @@ function Tooltip.RenderResult(tooltip, result)
     rightText = L.TIP_EMPTY_SLOT
   elseif status == "equipped" then
     rightText = string.format(L.TIP_SCORE_ONLY, result.score)
+  elseif status == "in_set" then
+    rightText = L.TIP_IN_SET
+  elseif status == "best_owned" then
+    if result.equippedScore and result.equippedScore > 0.01 and result.pctDiff > 0.1 then
+      rightText = string.format(L.TIP_BEST_OWNED_PCT, result.pctDiff)
+    else
+      rightText = L.TIP_BEST_OWNED
+    end
   elseif status == "unusable" then
     rightText = L.TIP_UNUSABLE
   elseif status == "unscored" then
@@ -157,8 +170,8 @@ function Tooltip.RenderResult(tooltip, result)
   tooltip:AddDoubleLine(leftHeader, rightText, hc[1], hc[2], hc[3], rc[1], rc[2], rc[3])
 
   local shiftHeld = (IsShiftKeyDown ~= nil) and IsShiftKeyDown()
-  local wantScore = db.showScore and status ~= "equipped" and status ~= "unusable" and status ~= "unscored"
-  local wantBreakdown = (db.shiftBreakdown ~= false) and shiftHeld and status ~= "equipped" and status ~= "unusable"
+  local wantScore = db.showScore and status ~= "equipped" and status ~= "in_set" and status ~= "unusable" and status ~= "unscored"
+  local wantBreakdown = (db.shiftBreakdown ~= false) and shiftHeld and status ~= "equipped" and status ~= "in_set" and status ~= "unusable"
 
   if wantScore or wantBreakdown then
     local scoreText = string.format(L.TIP_SCORE_LINE, result.score, result.equippedScore)

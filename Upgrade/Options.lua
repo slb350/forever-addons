@@ -26,9 +26,18 @@ function ns.RegisterOptions()
     if ns.Spec and ns.Spec.Invalidate then
       ns.Spec.Invalidate()
     end
+    if ns.Menu and ns.Menu.Refresh then
+      ns.Menu.Refresh()
+    end
   end
 
-  local function addCheckbox(variable, key, label, tooltip)
+  local function onMenuOptionChange()
+    if ns.Menu and ns.Menu.ApplySettings then
+      ns.Menu.ApplySettings()
+    end
+  end
+
+  local function addCheckbox(variable, key, label, tooltip, onChange)
     local setting = Settings.RegisterAddOnSetting(
       category,
       variable,
@@ -38,10 +47,15 @@ function ns.RegisterOptions()
       label,
       ns.DEFAULT_DB[key]
     )
+    if onChange then
+      setting:SetValueChangedCallback(onChange)
+    end
     Settings.CreateCheckbox(category, setting, tooltip)
   end
 
-  addCheckbox("UPGRADE_ENABLED", "enabled", L.OPT_ENABLED, L.OPT_ENABLED_TIP)
+  addCheckbox("UPGRADE_ENABLED", "enabled", L.OPT_ENABLED, L.OPT_ENABLED_TIP, onMenuOptionChange)
+  addCheckbox("UPGRADE_SHOW_MENU", "showMenu", L.OPT_SHOW_MENU, L.OPT_SHOW_MENU_TIP, onMenuOptionChange)
+  addCheckbox("UPGRADE_LOCK_MENU", "menuLocked", L.OPT_LOCK_MENU, L.OPT_LOCK_MENU_TIP)
 
   if Settings.CreateDropdown and Settings.CreateControlTextContainer and ns.charDb then
     local specSetting = Settings.RegisterAddOnSetting(
@@ -71,6 +85,26 @@ function ns.RegisterOptions()
       return c:GetData()
     end
     Settings.CreateDropdown(category, specSetting, getSpecOptions, L.OPT_SPEC_OVERRIDE_TIP)
+
+    local compareSetting = Settings.RegisterAddOnSetting(
+      category,
+      "UPGRADE_COMPARE_SOURCE",
+      "compareSource",
+      ns.charDb,
+      Settings.VarType.String,
+      L.OPT_COMPARE_SOURCE,
+      ns.DEFAULT_CHAR_DB.compareSource
+    )
+    compareSetting:SetValueChangedCallback(onSpecOptionChange)
+    local function getCompareOptions()
+      local c = Settings.CreateControlTextContainer()
+      c:Add("smart", L.COMPARE_SMART)
+      c:Add("equipped", L.COMPARE_EQUIPPED)
+      c:Add("owned", L.COMPARE_OWNED)
+      c:Add("saved", "Saved Spec Set")
+      return c:GetData()
+    end
+    Settings.CreateDropdown(category, compareSetting, getCompareOptions, L.OPT_COMPARE_SOURCE_TIP)
 
     local modeSetting = Settings.RegisterAddOnSetting(
       category,
