@@ -159,6 +159,9 @@ local function refreshNow()
   local data = ns.Matcher.CollectQuests(ns.db.pinnedQuests)
   syncQuestWatches(data)
   ns.Tracker.Render(data)
+  if ns.QuestLogHook and ns.QuestLogHook.Refresh then
+    ns.QuestLogHook.Refresh()
+  end
   return data
 end
 
@@ -249,6 +252,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
       end
       return
     end
+    if arg1 == "Blizzard_UIPanels_Game" then
+      if ns.db and ns.QuestLogHook and ns.QuestLogHook.Init then
+        ns.QuestLogHook.Init()
+      end
+      return
+    end
     if arg1 ~= addonName then
       return
     end
@@ -259,6 +268,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if ns.Tracker then
       ns.Tracker.EnsureFrame()
       applyBlizzardDeferred()
+    end
+    if ns.QuestLogHook and ns.QuestLogHook.Init then
+      ns.QuestLogHook.Init()
     end
     scheduleRefresh()
   elseif event == "PLAYER_ENTERING_WORLD" or event == "VARIABLES_LOADED" then

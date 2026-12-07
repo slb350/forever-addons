@@ -28,6 +28,9 @@ end
 function _G.issecretvalue(v) return v == mock.secretSentinel end
 
 function _G.hooksecurefunc(tbl, name, hookFn)
+  if type(tbl) == "string" then
+    hookFn, name, tbl = name, tbl, _G
+  end
   local orig = tbl[name]
   tbl[name] = function(...)
     local res = { orig(...) }
@@ -46,6 +49,10 @@ local function makeTexture()
   function tex:SetHeight(h) self.height = h end
   function tex:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
   function tex:SetTexture(t) self.texture = t end
+  function tex:SetAtlas(a) self.atlas = a end
+  function tex:SetDesaturated(d) self.desaturated = d end
+  function tex:SetBlendMode(m) self.blendMode = m end
+  function tex:SetAlpha(a) self.alpha = a end
   function tex:SetTexCoord(...) self.texCoord = { ... } end
   function tex:Show() self.shown = true end
   function tex:Hide() self.shown = false end
@@ -68,6 +75,7 @@ local function makeFontString()
   function fs:GetText() return self.text end
   function fs:GetStringWidth() return #(self.text or "") * 6 end
   function fs:GetStringHeight() return (self.fontArgs and self.fontArgs[2] or 12) + 3 end
+  function fs:GetHeight() return self.mockHeight or self:GetStringHeight() end
   function fs:Show() self.shown = true end
   function fs:Hide() self.shown = false end
   function fs:IsShown() return self.shown end
@@ -121,6 +129,10 @@ function _G.CreateFrame(frameType, name, parent, template)
   end
   function frame:ClearAllPoints() self.point = nil end
   function frame:SetFrameStrata(s) self.strata = s end
+  function frame:SetFrameLevel(l) self.frameLevel = l end
+  function frame:GetFrameLevel() return self.frameLevel or 1 end
+  function frame:SetText(t) self.text = t end
+  function frame:GetText() return self.text end
   function frame:SetClampedToScreen(c) self.clamped = c end
   function frame:SetMovable(m) self.movable = m end
   function frame:StartMoving() self.moving = true end
@@ -154,23 +166,13 @@ function _G.CreateFrame(frameType, name, parent, template)
       self.scripts.OnHide(self)
     end
   end
-  function frame:SetShown(shown)
-    if shown then
-      self:Show()
-    else
-      self:Hide()
-    end
-  end
+  function frame:SetShown(shown) if shown then self:Show() else self:Hide() end end
   function frame:IsShown() return self.shown end
   function frame:IsVisible()
-    if not self.shown then
-      return false
-    end
+    if not self.shown then return false end
     local p = self.parent
     while p and type(p) == "table" and p.IsShown do
-      if not p:IsShown() then
-        return false
-      end
+      if not p:IsShown() then return false end
       p = p.parent
     end
     return true
@@ -377,26 +379,40 @@ _G.ChatFrameUtil = {
   InsertLink = function(link) mock.chatLinks[#mock.chatLinks + 1] = link end,
 }
 
+_G.Menu = {
+  ModifyMenu = function(tag, cb)
+    mock.menuModifiers[tag] = mock.menuModifiers[tag] or {}
+    mock.menuModifiers[tag][#mock.menuModifiers[tag] + 1] = cb
+  end,
+}
+
 _G.MenuUtil = {
   CreateContextMenu = function(owner, generator)
     local items = {}
+    local tag = nil
     local root = {
+      SetTag = function(_, t) tag = t end,
       CreateTitle = function(_, text) items[#items + 1] = { kind = "title", text = text } end,
       CreateButton = function(_, text, fn) items[#items + 1] = { kind = "button", text = text, fn = fn } end,
       CreateDivider = function() items[#items + 1] = { kind = "divider" } end,
     }
     generator(owner, root)
+    if tag and mock.menuModifiers[tag] then
+      for _, cb in ipairs(mock.menuModifiers[tag]) do cb(owner, root) end
+    end
     mock.lastMenu = items
   end,
 }
 
 _G.GameTooltip = {
-  SetOwner = function() end,
-  SetText = function(_, t) mock.lastTooltip = t end,
+  SetOwner = function(_, owner) mock.tooltipOwner = owner end,
+  IsOwned = function(_, owner) return mock.tooltipOwner == owner end,
+  SetText = function(_, t) mock.lastTooltip = t; mock.lastTooltipLines = { t } end,
+  AddLine = function(_, t) mock.lastTooltipLines = mock.lastTooltipLines or {}; mock.lastTooltipLines[#mock.lastTooltipLines + 1] = t end,
   SetQuestLogSpecialItem = function(_, idx) mock.lastTooltip = "specialItem:" .. tostring(idx) end,
   SetHyperlink = function(_, link) mock.lastTooltip = link end,
   Show = function() end,
-  Hide = function() end,
+  Hide = function() mock.tooltipOwner = nil end,
 }
 
 _G.Settings = {
@@ -521,7 +537,10 @@ function mock.reset()
   mock.popups = {}
   mock.chatLinks = {}
   mock.lastMenu = nil
+  mock.menuModifiers = {}
   mock.lastTooltip = nil
+  mock.lastTooltipLines = nil
+  mock.tooltipOwner = nil
   mock.secretSentinel = {}
   mock.settingsCategories = {}
   mock.settingsRegistered = {}
@@ -531,43 +550,30 @@ function mock.reset()
 
   _G.LizQuestDB = nil
   _G.SlashCmdList = {}
+  _G.QuestScrollFrame, _G.QuestMapFrame, _G.QuestLogPopupDetailFrame = nil, nil, nil
+  _G.QuestLogQuests_Update, _G.QuestMapFrame_ShowQuestDetails, _G.QuestMapFrame_UpdateQuestDetailsButtons = nil, nil, nil
+  _G.PlaySound, _G.SOUNDKIT = nil, nil
 
   _G.UIParentRightManagedFrameContainer = _G.CreateFrame("Frame", "UIParentRightManagedFrameContainer", _G.UIParent)
   _G.ObjectiveTrackerFrame = _G.CreateFrame("Frame", "ObjectiveTrackerFrame", _G.UIParentRightManagedFrameContainer)
-  _G.ObjectiveTrackerFrame.shown = true
-  _G.ObjectiveTrackerFrame.alpha = 1
+  _G.ObjectiveTrackerFrame.shown, _G.ObjectiveTrackerFrame.alpha = true, 1
   _G.ObjectiveTrackerFrame.Header = _G.CreateFrame("Frame", nil, _G.ObjectiveTrackerFrame)
   _G.ObjectiveTrackerFrame.Header.MinimizeButton = _G.CreateFrame("Button", nil, _G.ObjectiveTrackerFrame.Header)
   _G.ObjectiveTrackerFrame.Header.MinimizeButton.mouseEnabled = true
-  local rawUpdate = function(self)
-    self.Header:Show()
-    self:Show()
-  end
+  local rawUpdate = function(self) self.Header:Show(); self:Show() end
   _G.ObjectiveTrackerFrame.Update = rawUpdate
   -- Simulate DirtiableMixin capturing original Update closure before addons load.
-  _G.ObjectiveTrackerFrame._dirtyUpdateClosure = function()
-    rawUpdate(_G.ObjectiveTrackerFrame)
-  end
+  _G.ObjectiveTrackerFrame._dirtyUpdateClosure = function() rawUpdate(_G.ObjectiveTrackerFrame) end
   _G.ObjectiveTrackerManager = {
     containers = { [_G.ObjectiveTrackerFrame] = true },
-    Init = function(self)
-      self:AddContainer(_G.ObjectiveTrackerFrame)
-      self:SetModuleContainer({}, _G.ObjectiveTrackerFrame)
-      self:UpdateAll()
-    end,
-    AddContainer = function(self, container)
-      self.containers[container] = true
-    end,
+    Init = function(self) self:AddContainer(_G.ObjectiveTrackerFrame); self:SetModuleContainer({}, _G.ObjectiveTrackerFrame); self:UpdateAll() end,
+    AddContainer = function(self, container) self.containers[container] = true end,
     SetModuleContainer = function() end,
-    UpdateAll = function()
-      _G.ObjectiveTrackerFrame:Update()
-    end,
+    UpdateAll = function() _G.ObjectiveTrackerFrame:Update() end,
   }
   _G.EditModeManagerFrame = _G.CreateFrame("Frame", "EditModeManagerFrame", _G.UIParent)
   _G.EditModeManagerFrame.editModeActive = false
-  function _G.EditModeManagerFrame:IsEditModeActive()
-    return self.editModeActive
-  end
+  function _G.EditModeManagerFrame:IsEditModeActive() return self.editModeActive end
   _G.EditModeManagerFrame:Hide()
 end
 

@@ -16,6 +16,13 @@ local L = {
   MENU_UNPIN = "Unpin Quest",
   MENU_SHARE = "Share Quest",
   MENU_ABANDON = "Abandon Quest",
+  -- Default Quest Log integration
+  QUESTLOG_MENU_PIN = "Pin in LizQuest",
+  QUESTLOG_MENU_UNPIN = "Unpin from LizQuest",
+  QUESTLOG_BTN_PIN = "Pin Quest",
+  QUESTLOG_BTN_UNPIN = "Unpin Quest",
+  TIP_QUESTLOG_PIN = "Pin this quest across all zones in LizQuest.",
+  TIP_QUESTLOG_UNPIN = "Pinned in LizQuest. Click to unpin.",
   -- Quest info modal
   MODAL_OBJECTIVES = "Objectives",
   MODAL_DESCRIPTION = "Description",

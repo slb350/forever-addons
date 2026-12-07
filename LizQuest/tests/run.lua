@@ -62,6 +62,7 @@ end
 
 dofile("LizQuest/tests/test_lizquest.lua")
 dofile("LizQuest/tests/test_modal_and_hider.lua")
+dofile("LizQuest/tests/test_questlog_pin.lua")
 
 local failures = 0
 for _, t in ipairs(tests) do
